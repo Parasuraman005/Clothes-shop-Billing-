@@ -1,0 +1,274 @@
+import type { Bill, BillItem, PaymentMode } from '../../shared/types.ts';
+import { db } from '../config/connection.ts';
+import { logAudit } from './auditQueries.ts';
+import { getProductById } from './productQueries.ts';
+import { verifySalesRepresentativeInDb, type PasswordVerifier } from './salesRepQueries.ts';
+import { getSettings } from './settingsQueries.ts';
+
+function mapBillRow(row: Record<string, unknown>, items: BillItem[]): Bill {
+  return {
+    id: Number(row.id),
+    billNumber: String(row.bill_number),
+    billDate: String(row.bill_date),
+    billTimestamp: String(row.bill_timestamp),
+    customerName: String(row.customer_name),
+    customerPhone: String(row.customer_phone || ''),
+    customerAddress: String(row.customer_address || ''),
+    subtotal: Number(row.subtotal),
+    taxAmount: Number(row.tax_amount),
+    discountAmount: Number(row.discount_amount),
+    totalAmount: Number(row.total_amount),
+    paymentMode: row.payment_mode as PaymentMode,
+    salesRepId: Number(row.sales_rep_id),
+    salesRepName: String(row.sales_rep_name),
+    createdBy: String(row.created_by),
+    items,
+  };
+}
+
+function getBillItems(billId: number): BillItem[] {
+  const rows = db.prepare('SELECT * FROM bill_items WHERE bill_id = ? ORDER BY id ASC').all(billId) as Record<string, unknown>[];
+  return rows.map((r) => ({
+    id: Number(r.id),
+    productId: Number(r.product_id || 0),
+    barcode: String(r.barcode),
+    productName: String(r.product_name),
+    size: String(r.size || ''),
+    colour: String(r.colour || ''),
+    rate: Number(r.rate),
+    quantity: Number(r.quantity),
+    amount: Number(r.amount),
+  }));
+}
+
+export function getBillById(id: number): Bill | null {
+  const row = db.prepare('SELECT * FROM bills WHERE id = ?').get(id) as Record<string, unknown> | undefined;
+  if (!row) return null;
+  return mapBillRow(row, getBillItems(id));
+}
+
+export function listBills(filters: { date?: string; search?: string }): Bill[] {
+  const clauses: string[] = [];
+  const params: unknown[] = [];
+
+  if (filters.date && filters.date.trim().length > 0) {
+    clauses.push('bill_date = ?');
+    params.push(filters.date.trim());
+  }
+
+  if (filters.search && filters.search.trim().length > 0) {
+    const q = `%${filters.search.trim()}%`;
+    clauses.push('(customer_name LIKE ? OR bill_number LIKE ? OR customer_phone LIKE ? OR sales_rep_name LIKE ?)');
+    params.push(q, q, q, q);
+  }
+
+  const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+  const rows = db
+    .prepare(`SELECT * FROM bills ${whereSql} ORDER BY id DESC`)
+    .all(...params) as Record<string, unknown>[];
+
+  return rows.map((row) => mapBillRow(row, getBillItems(Number(row.id))));
+}
+
+export function processBillTransaction(
+  input: {
+    customerName: string;
+    customerPhone: string;
+    customerAddress: string;
+    paymentMode: PaymentMode;
+    discountAmount: number;
+    salesRepKey?: string | null;
+    salesRepId: number | null;
+    salesRepPassword: string;
+    items: Array<{ productId: number; quantity: number }>;
+    actorUsername: string;
+  },
+  verifyPassword: PasswordVerifier
+): Bill {
+  return db.transaction(() => {
+    if (!input.items || input.items.length === 0) {
+      throw new Error('Cannot process an empty bill.');
+    }
+
+    const rep = verifySalesRepresentativeInDb(
+      input.salesRepKey ?? null,
+      input.salesRepId,
+      input.salesRepPassword,
+      verifyPassword
+    );
+    const settings = getSettings();
+
+    // Merge duplicate productIds defensively
+    const mergedMap = new Map<number, number>();
+    for (const item of input.items) {
+      const qty = Math.round(Number(item.quantity));
+      if (!Number.isFinite(qty) || qty <= 0) {
+        throw new Error('Item quantity must be at least 1.');
+      }
+      mergedMap.set(item.productId, (mergedMap.get(item.productId) || 0) + qty);
+    }
+
+    const verifiedItems: BillItem[] = [];
+    let subtotal = 0;
+
+    for (const [productId, qty] of mergedMap.entries()) {
+      const product = getProductById(productId);
+      if (!product) {
+        throw new Error(`Product #${productId} no longer exists.`);
+      }
+      if (product.availableQty < qty) {
+        throw new Error(
+          `Insufficient stock for "${product.name}" (Available: ${product.availableQty}, Requested: ${qty}).`
+        );
+      }
+
+      const amount = Number((product.sellingPrice * qty).toFixed(2));
+      subtotal += amount;
+      verifiedItems.push({
+        productId: product.id,
+        barcode: product.barcode,
+        productName: product.name,
+        size: product.size,
+        colour: product.colour,
+        rate: product.sellingPrice,
+        quantity: qty,
+        amount,
+      });
+    }
+
+    const discountAmount = Math.max(0, Math.min(subtotal, Number(input.discountAmount) || 0));
+    const taxableBase = Math.max(0, subtotal - discountAmount);
+    const taxAmount = Number(((taxableBase * settings.taxRate) / 100).toFixed(2));
+    const totalAmount = Number((taxableBase + taxAmount).toFixed(2));
+
+    const now = new Date();
+    const billDate = now.toISOString().slice(0, 10);
+    const dateCompact = billDate.replace(/-/g, '');
+
+    const todayCountRow = db
+      .prepare('SELECT COUNT(*) AS cnt FROM bills WHERE bill_date = ?')
+      .get(billDate) as { cnt: number };
+
+    // Ensure unique bill number even after deletions
+    let sequence = todayCountRow.cnt + 1;
+    let billNumber = `BILL-${dateCompact}-${String(sequence).padStart(4, '0')}`;
+    while (db.prepare('SELECT id FROM bills WHERE bill_number = ?').get(billNumber)) {
+      sequence += 1;
+      billNumber = `BILL-${dateCompact}-${String(sequence).padStart(4, '0')}`;
+    }
+
+    const billResult = db.prepare(`
+      INSERT INTO bills (
+        bill_number, bill_date, bill_timestamp, customer_name, customer_phone, customer_address,
+        subtotal, tax_amount, discount_amount, total_amount, payment_mode, sales_rep_id, sales_rep_name, created_by
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      billNumber,
+      billDate,
+      now.toISOString(),
+      input.customerName.trim() || 'Walk-in Customer',
+      input.customerPhone.trim(),
+      input.customerAddress.trim(),
+      Number(subtotal.toFixed(2)),
+      taxAmount,
+      Number(discountAmount.toFixed(2)),
+      totalAmount,
+      input.paymentMode,
+      rep.id,
+      rep.fullName,
+      input.actorUsername
+    );
+
+    const billId = Number(billResult.lastInsertRowid);
+    const insertItemStmt = db.prepare(`
+      INSERT INTO bill_items (bill_id, product_id, barcode, product_name, size, colour, rate, quantity, amount)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    const updateStockStmt = db.prepare(`
+      UPDATE products SET available_qty = available_qty - ?, updated_at = ? WHERE id = ? AND available_qty >= ?
+    `);
+
+    for (const item of verifiedItems) {
+      insertItemStmt.run(
+        billId,
+        item.productId,
+        item.barcode,
+        item.productName,
+        item.size,
+        item.colour,
+        item.rate,
+        item.quantity,
+        item.amount
+      );
+
+      const stockRes = updateStockStmt.run(item.quantity, now.toISOString(), item.productId, item.quantity);
+      if (stockRes.changes !== 1) {
+        throw new Error(`Stock update conflict for "${item.productName}".`);
+      }
+    }
+
+    logAudit('BILL_CREATED', 'bill', billNumber, rep.id, rep.fullName, {
+      billId,
+      totalAmount,
+      paymentMode: input.paymentMode,
+      itemCount: verifiedItems.length,
+    });
+
+    return getBillById(billId)!;
+  })();
+}
+
+export function deleteBillTransaction(billId: number, actorId: number, actorName: string): void {
+  db.transaction(() => {
+    const bill = getBillById(billId);
+    if (!bill) {
+      throw new Error('Bill record not found.');
+    }
+
+    const now = new Date().toISOString();
+    const restoreStmt = db.prepare(`
+      UPDATE products SET available_qty = available_qty + ?, updated_at = ? WHERE id = ?
+    `);
+
+    for (const item of bill.items) {
+      if (item.productId > 0) {
+        restoreStmt.run(item.quantity, now, item.productId);
+      }
+    }
+
+    db.prepare('DELETE FROM bills WHERE id = ?').run(billId);
+
+    logAudit('BILL_DELETED_STOCK_RESTORED', 'bill', bill.billNumber, actorId, actorName, {
+      deletedBillSnapshot: bill,
+    });
+  })();
+}
+
+export function updateBillDetails(
+  billId: number,
+  input: {
+    customerName: string;
+    customerPhone: string;
+    customerAddress: string;
+    paymentMode: PaymentMode;
+  },
+  actorId: number,
+  actorName: string
+): Bill {
+  const existing = getBillById(billId);
+  if (!existing) throw new Error('Bill record not found.');
+
+  db.prepare(`
+    UPDATE bills SET customer_name = ?, customer_phone = ?, customer_address = ?, payment_mode = ?
+    WHERE id = ?
+  `).run(
+    input.customerName.trim() || 'Walk-in Customer',
+    input.customerPhone.trim(),
+    input.customerAddress.trim(),
+    input.paymentMode,
+    billId
+  );
+
+  logAudit('BILL_UPDATED', 'bill', existing.billNumber, actorId, actorName, input);
+  return getBillById(billId)!;
+}
