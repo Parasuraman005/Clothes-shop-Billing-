@@ -1,7 +1,10 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
+  Calendar,
+  Check,
   CheckCircle2,
   Clock,
+  Copy,
   CreditCard,
   Eye,
   Plus,
@@ -9,7 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { apiService } from '../lib/api.ts';
-import { formatCurrency, formatDateDDMMYYYY, getTodayISO } from '../lib/format.ts';
+import { formatCurrency, formatDateDDMMYYYY, formatTimeFromISO } from '../lib/format.ts';
 import { hasPermission } from '../lib/permissions.ts';
 import type {
   AuthUser,
@@ -19,46 +22,44 @@ import type {
   SupplierInvoice,
 } from '../types.ts';
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
+import { InvoiceFormPage } from './InvoiceFormPage.tsx';
 
 interface InvoicesPageProps {
   token: string;
   user: AuthUser;
   settings: StoreSettings;
+  todayISO: string;
+  selectedDate: string;
+  dateFilter: string | null;
+  onDateFilterChange: (isoDate: string | null) => void;
+  onSelectDate: (isoDate: string) => void;
+  onOpenReportsForDate: (isoDate: string) => void;
   onInvoicesChanged: () => void;
 }
 
-interface DraftInvoiceLine {
-  productId: number | null;
-  barcode: string;
-  productName: string;
-  quantity: number;
-  unitCost: number;
-}
-
-export function InvoicesPage({ token, user, settings, onInvoicesChanged }: InvoicesPageProps) {
+export function InvoicesPage({
+  token,
+  user,
+  settings,
+  todayISO,
+  selectedDate,
+  dateFilter,
+  onDateFilterChange,
+  onSelectDate,
+  onOpenReportsForDate,
+  onInvoicesChanged,
+}: InvoicesPageProps) {
   const [invoices, setInvoices] = useState<SupplierInvoice[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
-  // Add Invoice modal
-  const [addOpen, setAddOpen] = useState(false);
-  const [invoiceDate, setInvoiceDate] = useState(getTodayISO());
-  const [invoiceNumber, setInvoiceNumber] = useState('');
-  const [supplierName, setSupplierName] = useState('');
-  const [supplierPhone, setSupplierPhone] = useState('');
-  const [paymentStatus, setPaymentStatus] = useState<InvoicePaymentStatus>('pending');
-  const [paidAmount, setPaidAmount] = useState('0');
-  const [notes, setNotes] = useState('');
-  const [updateStock, setUpdateStock] = useState(true);
-  const [lines, setLines] = useState<DraftInvoiceLine[]>([
-    { productId: null, barcode: '', productName: '', quantity: 10, unitCost: 0 },
-  ]);
-  const [formError, setFormError] = useState('');
-  const [saving, setSaving] = useState(false);
+  // Dedicated Add New Invoice sub-view
+  const [subView, setSubView] = useState<'list' | 'create'>('list');
 
   // View, Pay, Delete modals
   const [viewingInvoice, setViewingInvoice] = useState<SupplierInvoice | null>(null);
+  const [copiedGrn, setCopiedGrn] = useState(false);
   const [payingInvoice, setPayingInvoice] = useState<SupplierInvoice | null>(null);
   const [payAmountInput, setPayAmountInput] = useState('');
   const [paySubmitting, setPaySubmitting] = useState(false);
@@ -69,6 +70,12 @@ export function InvoicesPage({ token, user, settings, onInvoicesChanged }: Invoi
   const canAdd = hasPermission(user, 'addInvoices');
   const canEdit = hasPermission(user, 'editInvoices');
   const canDelete = hasPermission(user, 'deleteInvoices');
+  const canReports = hasPermission(user, 'reports');
+
+  const filteredInvoices = useMemo(() => {
+    if (!dateFilter) return invoices;
+    return invoices.filter((inv) => inv.invoiceDate === dateFilter);
+  }, [invoices, dateFilter]);
 
   async function loadData() {
     setLoading(true);
@@ -90,79 +97,13 @@ export function InvoicesPage({ token, user, settings, onInvoicesChanged }: Invoi
     loadData();
   }, [token]);
 
-  function openAddInvoiceModal() {
-    setInvoiceDate(getTodayISO());
-    setInvoiceNumber(`SUP-${Date.now().toString().slice(-6)}`);
-    setSupplierName('');
-    setSupplierPhone('');
-    setPaymentStatus('pending');
-    setPaidAmount('0');
-    setNotes('');
-    setUpdateStock(true);
-    setLines([{ productId: null, barcode: '', productName: '', quantity: 10, unitCost: 0 }]);
-    setFormError('');
-    setAddOpen(true);
-  }
-
-  function handleSelectProductForLine(idx: number, productIdStr: string) {
-    const prod = products.find((p) => p.id === Number(productIdStr));
-    setLines((prev) =>
-      prev.map((line, i) => {
-        if (i !== idx) return line;
-        if (!prod) {
-          return { ...line, productId: null };
-        }
-        return {
-          ...line,
-          productId: prod.id,
-          barcode: prod.barcode,
-          productName: prod.name,
-          unitCost: prod.purchasePrice,
-        };
-      })
-    );
-  }
-
-  const draftTotal = lines.reduce(
-    (acc, line) => acc + Math.max(0, line.quantity) * Math.max(0, line.unitCost),
-    0
-  );
-
-  async function handleAddInvoiceSubmit(e: FormEvent) {
-    e.preventDefault();
-    setFormError('');
-
-    if (!invoiceNumber.trim() || !invoiceDate || !supplierName.trim()) {
-      setFormError('Invoice date, invoice number, and supplier name are required.');
-      return;
-    }
-
-    const validLines = lines.filter((l) => l.productName.trim() && l.quantity > 0);
-    if (validLines.length === 0) {
-      setFormError('Add at least one valid product line item.');
-      return;
-    }
-
-    setSaving(true);
+  async function handleCopyGrn(grn: string) {
     try {
-      await apiService.invoices.create(token, {
-        invoiceDate,
-        invoiceNumber: invoiceNumber.trim(),
-        supplierName: supplierName.trim(),
-        supplierPhone: supplierPhone.trim(),
-        paymentStatus,
-        paidAmount: paymentStatus === 'partial' ? Number(paidAmount) || 0 : 0,
-        notes: notes.trim(),
-        updateStock,
-        items: validLines,
-      });
-      setAddOpen(false);
-      await loadData();
-      onInvoicesChanged();
-    } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'Unable to save invoice.');
-    } finally {
-      setSaving(false);
+      await navigator.clipboard.writeText(grn);
+      setCopiedGrn(true);
+      setTimeout(() => setCopiedGrn(false), 2000);
+    } catch {
+      setCopiedGrn(true);
     }
   }
 
@@ -236,26 +177,85 @@ export function InvoicesPage({ token, user, settings, onInvoicesChanged }: Invoi
     );
   }
 
+  if (subView === 'create') {
+    return (
+      <InvoiceFormPage
+        token={token}
+        settings={settings}
+        defaultDate={dateFilter || selectedDate || todayISO}
+        products={products}
+        existingInvoices={invoices}
+        onSaved={async () => {
+          setSubView('list');
+          await loadData();
+          onInvoicesChanged();
+        }}
+        onCancel={() => setSubView('list')}
+      />
+    );
+  }
+
   return (
     <div className="h-full flex flex-col gap-2">
       {/* Compact Page Header */}
-      <div className="shrink-0 bg-white rounded-xl border border-[#DCE3EC] px-4 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+      <div className="shrink-0 bg-white rounded-xl border border-[#DCE3EC] px-4 py-2 flex flex-col lg:flex-row lg:items-center justify-between gap-2">
         <div className="flex items-baseline gap-3">
           <h2 className="text-base font-bold text-[#173B57]">Invoice Details</h2>
           <span className="hidden md:inline text-xs font-normal text-[#5A6B7F]">
-            Track supplier purchase invoices, inward stock entries, and outstanding payables
+            {dateFilter
+              ? `Filtered to ${formatDateDDMMYYYY(dateFilter)}`
+              : 'Track supplier purchase invoices, inward stock entries, GRN numbers, and payables'}
           </span>
         </div>
-        {canAdd && (
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1.5 rounded-lg border border-[#DCE3EC] bg-white px-2.5 py-1 text-xs">
+            <Calendar className="h-3.5 w-3.5 text-[#2878B5] shrink-0" />
+            <input
+              type="date"
+              value={dateFilter || ''}
+              onChange={(e) => {
+                const val = e.target.value || null;
+                onDateFilterChange(val);
+                if (val) onSelectDate(val);
+              }}
+              aria-label="Filter invoices by date"
+              className="font-mono text-[#263445] focus:outline-none"
+            />
+          </div>
           <button
             type="button"
-            onClick={openAddInvoiceModal}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[#2878B5] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#1f6397] transition-colors whitespace-nowrap shrink-0 self-start sm:self-auto shadow-xs"
+            onClick={() => onDateFilterChange(dateFilter === selectedDate ? null : selectedDate)}
+            className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+              dateFilter === selectedDate
+                ? 'border-[#2878B5] bg-[#2878B5] text-white'
+                : 'border-[#DCE3EC] bg-white text-[#173B57] hover:bg-[#EAF3FA]'
+            }`}
+            title="Filter by active working date"
           >
-            <Plus className="h-3.5 w-3.5" />
-            <span>Add New Invoice</span>
+            {dateFilter === selectedDate
+              ? `Showing ${formatDateDDMMYYYY(selectedDate)}`
+              : `Filter ${formatDateDDMMYYYY(selectedDate)}`}
           </button>
-        )}
+          {dateFilter && (
+            <button
+              type="button"
+              onClick={() => onDateFilterChange(null)}
+              className="rounded-lg border border-[#DCE3EC] bg-[#F5F7FA] px-2.5 py-1.5 text-xs font-medium text-[#173B57] hover:bg-[#EAF3FA]"
+            >
+              All Dates
+            </button>
+          )}
+          {canAdd && (
+            <button
+              type="button"
+              onClick={() => setSubView('create')}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#2878B5] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#1f6397] transition-colors whitespace-nowrap shrink-0 shadow-xs"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>Add New Invoice</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {error && (
@@ -271,39 +271,56 @@ export function InvoicesPage({ token, user, settings, onInvoicesChanged }: Invoi
             <thead className="sticky top-0 z-10">
               <tr className="border-b border-[#DCE3EC] bg-[#EAF3FA] text-xs font-semibold text-[#173B57]">
                 <th className="py-2 px-3">S.No</th>
+                <th className="py-2 px-3">GRN Number</th>
                 <th className="py-2 px-3">Invoice Date</th>
                 <th className="py-2 px-3">Invoice Number</th>
                 <th className="py-2 px-3">Supplier Name</th>
                 <th className="py-2 px-3 text-right">Total Value</th>
                 <th className="py-2 px-3">Payment Status</th>
+                <th className="py-2 px-3">Authorized By</th>
                 <th className="py-2 px-3 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#EEF2F6] text-xs font-normal">
               {loading ? (
                 <tr>
-                  <td colSpan={7} className="py-10 text-center text-xs text-[#5A6B7F]">
+                  <td colSpan={9} className="py-10 text-center text-xs text-[#5A6B7F]">
                     Loading supplier invoices...
                   </td>
                 </tr>
-              ) : invoices.length === 0 ? (
+              ) : filteredInvoices.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-10 text-center text-xs text-[#5A6B7F]">
-                    No supplier invoices recorded yet. Click &ldquo;Add New Invoice&rdquo; to enter one.
+                  <td colSpan={9} className="py-10 text-center text-xs text-[#5A6B7F]">
+                    {dateFilter
+                      ? `No supplier invoices recorded for ${formatDateDDMMYYYY(dateFilter)}.`
+                      : 'No supplier invoices recorded yet. Click “Add New Invoice” to enter one.'}
                   </td>
                 </tr>
               ) : (
-                invoices.map((inv, idx) => {
+                filteredInvoices.map((inv, idx) => {
                   const unpaid = inv.paymentStatus === 'pending' || inv.paymentStatus === 'partial';
                   return (
                     <tr key={inv.id} className="hover:bg-[#F5F7FA]/80">
                       <td className="py-2 px-3 tabular-nums text-[#5A6B7F]">
                         {idx + 1}
                       </td>
-                      <td className="py-2 px-3 tabular-nums text-[#263445]">
-                        {formatDateDDMMYYYY(inv.invoiceDate)}
+                      <td className="py-2 px-3 font-mono font-semibold text-[#2878B5] whitespace-nowrap">
+                        {inv.grnNumber}
                       </td>
-                      <td className="py-2 px-3 font-mono font-semibold text-[#173B57]">
+                      <td className="py-2 px-3 tabular-nums text-[#263445] whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onSelectDate(inv.invoiceDate);
+                            onDateFilterChange(inv.invoiceDate);
+                          }}
+                          title="Filter and sync active date to this invoice date"
+                          className="hover:text-[#2878B5] hover:underline"
+                        >
+                          {formatDateDDMMYYYY(inv.invoiceDate)}
+                        </button>
+                      </td>
+                      <td className="py-2 px-3 font-mono font-semibold text-[#173B57] whitespace-nowrap">
                         {inv.invoiceNumber}
                       </td>
                       <td className="py-2 px-3">
@@ -321,11 +338,17 @@ export function InvoicesPage({ token, user, settings, onInvoicesChanged }: Invoi
                         )}
                       </td>
                       <td className="py-2 px-3 whitespace-nowrap">{renderStatus(inv.paymentStatus)}</td>
+                      <td className="py-2 px-3 text-[#5A6B7F] whitespace-nowrap">
+                        {inv.authorizedRepName || inv.createdBy}
+                      </td>
                       <td className="py-2 px-3 text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-1">
                           <button
                             type="button"
-                            onClick={() => setViewingInvoice(inv)}
+                            onClick={() => {
+                              setCopiedGrn(false);
+                              setViewingInvoice(inv);
+                            }}
                             className="inline-flex items-center gap-1 rounded-lg border border-[#DCE3EC] bg-white px-2 py-1 text-[11px] font-medium text-[#263445] hover:bg-[#EAF3FA]"
                           >
                             <Eye className="h-3 w-3" />
@@ -362,267 +385,6 @@ export function InvoicesPage({ token, user, settings, onInvoicesChanged }: Invoi
         </div>
       </div>
 
-      {/* Add New Invoice Modal */}
-      {addOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#173B57]/45 backdrop-blur-[2px] p-4"
-          role="dialog"
-          aria-modal="true"
-        >
-          <div className="w-full max-w-3xl max-h-[90vh] flex flex-col rounded-xl bg-white border border-[#DCE3EC] shadow-2xl overflow-hidden">
-            <div className="flex items-center justify-between border-b border-[#DCE3EC] px-6 py-4">
-              <h3 className="text-lg font-bold text-[#173B57]">Add New Supplier Invoice</h3>
-              <button
-                type="button"
-                onClick={() => setAddOpen(false)}
-                className="rounded-lg p-1.5 text-[#5A6B7F] hover:bg-[#EAF3FA]"
-                aria-label="Close modal"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-
-            <form onSubmit={handleAddInvoiceSubmit} className="overflow-y-auto p-6 space-y-5">
-              {formError && (
-                <div className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700">
-                  {formError}
-                </div>
-              )}
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                <div>
-                  <label className="block text-xs font-semibold text-[#263445] mb-1">Invoice Date</label>
-                  <input
-                    type="date"
-                    value={invoiceDate}
-                    onChange={(e) => setInvoiceDate(e.target.value)}
-                    className="w-full rounded-lg border border-[#DCE3EC] px-3 py-2 text-sm text-[#263445] focus:border-[#2878B5] focus:outline-none"
-                    required
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-[#263445] mb-1">Invoice Number</label>
-                  <input
-                    type="text"
-                    value={invoiceNumber}
-                    onChange={(e) => setInvoiceNumber(e.target.value)}
-                    className="w-full rounded-lg border border-[#DCE3EC] px-3 py-2 text-sm font-mono text-[#263445] focus:border-[#2878B5] focus:outline-none"
-                    required
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-[#263445] mb-1">Supplier Name</label>
-                  <input
-                    type="text"
-                    value={supplierName}
-                    onChange={(e) => setSupplierName(e.target.value)}
-                    placeholder="e.g. Arvind Textiles Pvt Ltd"
-                    className="w-full rounded-lg border border-[#DCE3EC] px-3 py-2 text-sm text-[#263445] focus:border-[#2878B5] focus:outline-none"
-                    required
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-[#263445] mb-1">Supplier Phone</label>
-                  <input
-                    type="text"
-                    value={supplierPhone}
-                    onChange={(e) => setSupplierPhone(e.target.value)}
-                    placeholder="Optional"
-                    className="w-full rounded-lg border border-[#DCE3EC] px-3 py-2 text-sm text-[#263445] focus:border-[#2878B5] focus:outline-none"
-                  />
-                </div>
-              </div>
-
-              {/* Line Items */}
-              <div className="space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <h4 className="text-xs font-bold text-[#173B57]">Invoice Products</h4>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setLines((prev) => [
-                        ...prev,
-                        { productId: null, barcode: '', productName: '', quantity: 5, unitCost: 0 },
-                      ])
-                    }
-                    className="inline-flex items-center gap-1 text-xs font-semibold text-[#2878B5] hover:underline"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                    <span>Add Line Item</span>
-                  </button>
-                </div>
-
-                <div className="space-y-2">
-                  {lines.map((line, idx) => (
-                    <div
-                      key={idx}
-                      className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end rounded-xl border border-[#DCE3EC] bg-[#F5F7FA] p-3"
-                    >
-                      <div className="sm:col-span-4">
-                        <label className="block text-[11px] font-medium text-[#5A6B7F] mb-1">
-                          Link Inventory Product
-                        </label>
-                        <select
-                          value={line.productId ? String(line.productId) : ''}
-                          onChange={(e) => handleSelectProductForLine(idx, e.target.value)}
-                          className="w-full rounded-lg border border-[#DCE3EC] bg-white px-2.5 py-1.5 text-xs text-[#263445] focus:border-[#2878B5] focus:outline-none"
-                        >
-                          <option value="">Custom / Manual Item</option>
-                          {products.map((p) => (
-                            <option key={p.id} value={String(p.id)}>
-                              {p.name} ({p.size} · {p.barcode})
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                      <div className="sm:col-span-3">
-                        <label className="block text-[11px] font-medium text-[#5A6B7F] mb-1">
-                          Item Name
-                        </label>
-                        <input
-                          type="text"
-                          value={line.productName}
-                          onChange={(e) =>
-                            setLines((prev) =>
-                              prev.map((l, i) => (i === idx ? { ...l, productName: e.target.value } : l))
-                            )
-                          }
-                          placeholder="Product description"
-                          className="w-full rounded-lg border border-[#DCE3EC] bg-white px-2.5 py-1.5 text-xs text-[#263445] focus:border-[#2878B5] focus:outline-none"
-                          required
-                        />
-                      </div>
-                      <div className="sm:col-span-2">
-                        <label className="block text-[11px] font-medium text-[#5A6B7F] mb-1">Qty</label>
-                        <input
-                          type="number"
-                          min={1}
-                          value={line.quantity}
-                          onChange={(e) =>
-                            setLines((prev) =>
-                              prev.map((l, i) =>
-                                i === idx ? { ...l, quantity: Math.max(1, Number(e.target.value)) } : l
-                              )
-                            )
-                          }
-                          className="w-full rounded-lg border border-[#DCE3EC] bg-white px-2.5 py-1.5 text-xs tabular-nums text-[#263445] focus:border-[#2878B5] focus:outline-none"
-                        />
-                      </div>
-                      <div className="sm:col-span-2">
-                        <label className="block text-[11px] font-medium text-[#5A6B7F] mb-1">
-                          Unit Cost ({sym})
-                        </label>
-                        <input
-                          type="number"
-                          min={0}
-                          step="0.01"
-                          value={line.unitCost}
-                          onChange={(e) =>
-                            setLines((prev) =>
-                              prev.map((l, i) =>
-                                i === idx ? { ...l, unitCost: Math.max(0, Number(e.target.value)) } : l
-                              )
-                            )
-                          }
-                          className="w-full rounded-lg border border-[#DCE3EC] bg-white px-2.5 py-1.5 text-xs tabular-nums text-[#263445] focus:border-[#2878B5] focus:outline-none"
-                        />
-                      </div>
-                      <div className="sm:col-span-1 flex justify-end">
-                        {lines.length > 1 && (
-                          <button
-                            type="button"
-                            onClick={() => setLines((prev) => prev.filter((_, i) => i !== idx))}
-                            className="rounded-lg p-1.5 text-[#5A6B7F] hover:bg-red-50 hover:text-red-600"
-                            aria-label="Remove line"
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-end">
-                <div>
-                  <label className="block text-xs font-semibold text-[#263445] mb-1">Payment Status</label>
-                  <select
-                    value={paymentStatus}
-                    onChange={(e) => setPaymentStatus(e.target.value as InvoicePaymentStatus)}
-                    className="w-full rounded-lg border border-[#DCE3EC] px-3 py-2 text-sm text-[#263445] focus:border-[#2878B5] focus:outline-none"
-                  >
-                    <option value="pending">Pending (Unpaid)</option>
-                    <option value="partial">Partial Payment</option>
-                    <option value="paid">Paid in Full</option>
-                  </select>
-                </div>
-                {paymentStatus === 'partial' && (
-                  <div>
-                    <label className="block text-xs font-semibold text-[#263445] mb-1">
-                      Amount Paid ({sym})
-                    </label>
-                    <input
-                      type="number"
-                      min={0}
-                      max={draftTotal}
-                      step="0.01"
-                      value={paidAmount}
-                      onChange={(e) => setPaidAmount(e.target.value)}
-                      className="w-full rounded-lg border border-[#DCE3EC] px-3 py-2 text-sm tabular-nums text-[#263445] focus:border-[#2878B5] focus:outline-none"
-                    />
-                  </div>
-                )}
-                <div className="sm:col-span-1">
-                  <div className="text-xs text-[#5A6B7F]">Invoice Total Value</div>
-                  <div className="text-xl font-bold tabular-nums text-[#173B57]">
-                    {formatCurrency(draftTotal, sym)}
-                  </div>
-                </div>
-              </div>
-
-              <label className="flex items-center gap-2.5 text-xs text-[#263445] cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={updateStock}
-                  onChange={(e) => setUpdateStock(e.target.checked)}
-                  className="h-4 w-4 rounded border-[#DCE3EC] text-[#2878B5]"
-                />
-                <span>Automatically increment linked product quantities in Inventory</span>
-              </label>
-
-              <div>
-                <label className="block text-xs font-semibold text-[#263445] mb-1">Notes</label>
-                <input
-                  type="text"
-                  value={notes}
-                  onChange={(e) => setNotes(e.target.value)}
-                  placeholder="Transport, delivery docket, or payment terms..."
-                  className="w-full rounded-lg border border-[#DCE3EC] px-3 py-2 text-sm text-[#263445] focus:border-[#2878B5] focus:outline-none"
-                />
-              </div>
-
-              <div className="flex items-center justify-end gap-3 border-t border-[#DCE3EC] pt-4">
-                <button
-                  type="button"
-                  onClick={() => setAddOpen(false)}
-                  className="rounded-lg border border-[#DCE3EC] bg-white px-4 py-2 text-sm font-medium text-[#263445] hover:bg-[#EAF3FA]/60"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={saving}
-                  className="rounded-lg bg-[#2878B5] px-5 py-2 text-sm font-semibold text-white hover:bg-[#1f6397] disabled:opacity-60"
-                >
-                  {saving ? 'Saving Invoice...' : 'Save Invoice'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
       {/* View Invoice Modal */}
       {viewingInvoice && (
         <div
@@ -630,14 +392,33 @@ export function InvoicesPage({ token, user, settings, onInvoicesChanged }: Invoi
           role="dialog"
           aria-modal="true"
         >
-          <div className="w-full max-w-2xl rounded-xl bg-white border border-[#DCE3EC] shadow-2xl overflow-hidden">
+          <div className="w-full max-w-3xl rounded-xl bg-white border border-[#DCE3EC] shadow-2xl overflow-hidden">
             <div className="flex items-center justify-between border-b border-[#DCE3EC] px-6 py-4">
               <div>
-                <h3 className="text-lg font-bold text-[#173B57]">
-                  Invoice {viewingInvoice.invoiceNumber}
-                </h3>
+                <div className="flex items-center gap-2.5">
+                  <h3 className="text-lg font-bold text-[#173B57]">
+                    Invoice {viewingInvoice.invoiceNumber}
+                  </h3>
+                  <span className="inline-flex items-center gap-1.5 rounded-md bg-[#EAF3FA] border border-[#C7DFF2] px-2 py-0.5 text-xs font-mono font-bold text-[#173B57]">
+                    {viewingInvoice.grnNumber}
+                    <button
+                      type="button"
+                      onClick={() => handleCopyGrn(viewingInvoice.grnNumber)}
+                      className="text-[#2878B5] hover:text-[#173B57]"
+                      title="Copy GRN Number"
+                    >
+                      {copiedGrn ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                    </button>
+                  </span>
+                </div>
                 <p className="text-xs text-[#5A6B7F]">
                   {viewingInvoice.supplierName} · {formatDateDDMMYYYY(viewingInvoice.invoiceDate)}
+                  {viewingInvoice.createdAt
+                    ? ` · Logged ${formatDateDDMMYYYY(viewingInvoice.createdAt)} ${formatTimeFromISO(viewingInvoice.createdAt)}`
+                    : ''}
+                  {viewingInvoice.authorizedRepName
+                    ? ` · Authorized by ${viewingInvoice.authorizedRepName}`
+                    : ''}
                 </p>
               </div>
               <button
@@ -651,33 +432,43 @@ export function InvoicesPage({ token, user, settings, onInvoicesChanged }: Invoi
             </div>
 
             <div className="p-6 space-y-4">
-              <table className="w-full text-left border-collapse text-sm">
-                <thead>
-                  <tr className="border-b border-[#DCE3EC] bg-[#EAF3FA]/60 text-xs font-semibold text-[#173B57]">
-                    <th className="py-2 px-3">Product</th>
-                    <th className="py-2 px-3 text-right">Qty</th>
-                    <th className="py-2 px-3 text-right">Unit Cost</th>
-                    <th className="py-2 px-3 text-right">Total</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#EEF2F6]">
-                  {viewingInvoice.items.map((item, i) => (
-                    <tr key={i}>
-                      <td className="py-2.5 px-3">
-                        <div className="font-medium text-[#263445]">{item.productName}</div>
-                        {item.barcode && <div className="text-xs font-mono text-[#5A6B7F]">{item.barcode}</div>}
-                      </td>
-                      <td className="py-2.5 px-3 text-right tabular-nums">{item.quantity}</td>
-                      <td className="py-2.5 px-3 text-right tabular-nums">
-                        {formatCurrency(item.unitCost, sym)}
-                      </td>
-                      <td className="py-2.5 px-3 text-right tabular-nums font-semibold text-[#173B57]">
-                        {formatCurrency(item.lineTotal, sym)}
-                      </td>
+              <div className="max-h-72 overflow-y-auto border border-[#DCE3EC] rounded-lg">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead className="sticky top-0 bg-[#EAF3FA] text-[#173B57] font-semibold">
+                    <tr className="border-b border-[#DCE3EC]">
+                      <th className="py-2 px-3">Product</th>
+                      <th className="py-2 px-3 text-right">Qty</th>
+                      <th className="py-2 px-3 text-right">Purchase Rate</th>
+                      <th className="py-2 px-3 text-right">Selling Rate</th>
+                      <th className="py-2 px-3">GST</th>
+                      <th className="py-2 px-3 text-right">Total</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody className="divide-y divide-[#EEF2F6]">
+                    {viewingInvoice.items.map((item, i) => (
+                      <tr key={i}>
+                        <td className="py-2 px-3">
+                          <div className="font-medium text-[#263445]">{item.productName}</div>
+                          {item.barcode && <div className="text-[11px] font-mono text-[#5A6B7F]">{item.barcode}</div>}
+                        </td>
+                        <td className="py-2 px-3 text-right tabular-nums">{item.quantity}</td>
+                        <td className="py-2 px-3 text-right tabular-nums">
+                          {formatCurrency(item.unitCost, sym)}
+                        </td>
+                        <td className="py-2 px-3 text-right tabular-nums text-[#5A6B7F]">
+                          {item.sellingRate > 0 ? formatCurrency(item.sellingRate, sym) : '—'}
+                        </td>
+                        <td className="py-2 px-3 text-[#5A6B7F]">
+                          {item.gstRate === 'Exempted' ? 'Exempted' : `${item.gstRate}%`}
+                        </td>
+                        <td className="py-2 px-3 text-right tabular-nums font-semibold text-[#173B57]">
+                          {formatCurrency(item.lineTotal, sym)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
 
               <div className="border-t border-[#DCE3EC] pt-3 flex flex-wrap justify-between gap-4 text-sm">
                 <div>
@@ -699,7 +490,20 @@ export function InvoicesPage({ token, user, settings, onInvoicesChanged }: Invoi
               </div>
             </div>
 
-            <div className="border-t border-[#DCE3EC] bg-[#F5F7FA] px-6 py-3.5 flex justify-end">
+            <div className="border-t border-[#DCE3EC] bg-[#F5F7FA] px-6 py-3.5 flex justify-end gap-2">
+              {canReports && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const invDate = viewingInvoice.invoiceDate;
+                    setViewingInvoice(null);
+                    onOpenReportsForDate(invDate);
+                  }}
+                  className="rounded-lg border border-[#DCE3EC] bg-white px-4 py-2 text-sm font-medium text-[#2878B5] hover:bg-[#EAF3FA]"
+                >
+                  View Date in Reports
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setViewingInvoice(null)}

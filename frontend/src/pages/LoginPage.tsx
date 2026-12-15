@@ -6,6 +6,7 @@ import type { AuthUser } from '../types.ts';
 interface LoginPageProps {
   needsAdminSetup: boolean;
   shopName: string;
+  logoDataUrl?: string;
   onAuthenticated: (token: string, user: AuthUser) => void;
 }
 
@@ -13,7 +14,7 @@ const APP_NAME = 'ThreadLine Retail';
 const APP_VERSION = 'Version 1.0.0';
 const LOGIN_BG_URL = '/src/assets/images/clothing_store_interior_1797150095212.jpg';
 
-export function LoginPage({ needsAdminSetup, shopName, onAuthenticated }: LoginPageProps) {
+export function LoginPage({ needsAdminSetup, shopName, logoDataUrl, onAuthenticated }: LoginPageProps) {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -112,23 +113,31 @@ export function LoginPage({ needsAdminSetup, shopName, onAuthenticated }: LoginP
           <div className="bg-[#173B57] text-white p-8 sm:p-10 flex flex-col justify-between">
             <div>
               <div className="flex items-center gap-3.5">
-                {/* Custom Woven Monogram Logo */}
-                <div className="h-12 w-12 rounded-xl bg-[#EAF3FA]/15 border border-[#EAF3FA]/30 flex items-center justify-center shrink-0">
-                  <svg
-                    viewBox="0 0 36 36"
-                    className="h-7 w-7 text-[#EAF3FA]"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2.2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    aria-hidden="true"
-                  >
-                    <path d="M9 10h18" />
-                    <path d="M18 10v17" />
-                    <path d="M12 16l6-6 6 6" />
-                    <rect x="6" y="6" width="24" height="24" rx="5" strokeOpacity="0.45" />
-                  </svg>
+                {/* Custom Woven Monogram Logo or Uploaded Shop Logo */}
+                <div className="h-12 w-12 rounded-xl bg-[#EAF3FA]/15 border border-[#EAF3FA]/30 flex items-center justify-center shrink-0 overflow-hidden">
+                  {logoDataUrl ? (
+                    <img
+                      src={logoDataUrl}
+                      alt={`${shopName} logo`}
+                      className="h-full w-full object-contain bg-white p-1"
+                    />
+                  ) : (
+                    <svg
+                      viewBox="0 0 36 36"
+                      className="h-7 w-7 text-[#EAF3FA]"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2.2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <path d="M9 10h18" />
+                      <path d="M18 10v17" />
+                      <path d="M12 16l6-6 6 6" />
+                      <rect x="6" y="6" width="24" height="24" rx="5" strokeOpacity="0.45" />
+                    </svg>
+                  )}
                 </div>
                 <div>
                   <h1 className="text-xl font-bold tracking-tight text-white">{APP_NAME}</h1>

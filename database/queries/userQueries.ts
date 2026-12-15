@@ -4,7 +4,7 @@ import { db } from '../config/connection.ts';
 import { seedSampleInventory } from '../seeds/seed.ts';
 import { logAudit } from './auditQueries.ts';
 
-export function mapUserRow(row: Record<string, unknown>): AuthUser {
+function mapUserRow(row: Record<string, unknown>): AuthUser {
   const role = row.role as UserRole;
   let rawPerms: Partial<UserPermissions> | null = null;
   try {

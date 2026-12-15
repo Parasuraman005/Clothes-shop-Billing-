@@ -131,9 +131,11 @@ export function listAuthorizedSalesReps(): SalesRepOption[] {
   const options: SalesRepOption[] = [];
 
   for (const row of standaloneRows) {
+    const id = Number(row.id);
     options.push({
-      key: `rep:${Number(row.id)}`,
-      id: Number(row.id),
+      key: `rep:${id}`,
+      id,
+      code: `REP-${String(id).padStart(3, '0')}`,
       source: 'rep',
       fullName: String(row.full_name),
       repName: String(row.rep_name),
@@ -141,13 +143,15 @@ export function listAuthorizedSalesReps(): SalesRepOption[] {
   }
 
   for (const row of userRows) {
+    const id = Number(row.id);
     const repName = String(row.sales_rep_name || '').trim();
     const hasSalesPwd = String(row.sales_password_hash || '').length > 0;
     const isAdminOrExplicit = repName.length > 0 || hasSalesPwd || row.role === 'admin' || row.role === 'sales_rep';
     if (!isAdminOrExplicit) continue;
     options.push({
-      key: `user:${Number(row.id)}`,
-      id: Number(row.id),
+      key: `user:${id}`,
+      id,
+      code: `USR-${String(id).padStart(3, '0')}`,
       source: 'user',
       fullName: String(row.full_name),
       repName: repName || String(row.full_name),
@@ -163,10 +167,19 @@ export function verifySalesRepresentativeInDb(
   password: string,
   verifyPassword: PasswordVerifier
 ): { id: number; fullName: string } {
-  const key = (salesRepKey || '').trim();
+  const rawKey = (salesRepKey || '').trim();
+  const upperKey = rawKey.toUpperCase();
 
-  if (key.startsWith('rep:')) {
-    const repId = Number(key.slice(4));
+  // Support formatted codes like REP-001 or USR-001 in addition to rep:1 / user:1
+  let resolvedKey = rawKey;
+  if (upperKey.startsWith('REP-') && /^\d+$/.test(upperKey.slice(4))) {
+    resolvedKey = `rep:${Number(upperKey.slice(4))}`;
+  } else if (upperKey.startsWith('USR-') && /^\d+$/.test(upperKey.slice(4))) {
+    resolvedKey = `user:${Number(upperKey.slice(4))}`;
+  }
+
+  if (resolvedKey.startsWith('rep:')) {
+    const repId = Number(resolvedKey.slice(4));
     const row = db
       .prepare(`SELECT id, full_name, rep_name, password_hash, is_active FROM sales_representatives WHERE id = ?`)
       .get(repId) as Record<string, unknown> | undefined;
@@ -179,8 +192,8 @@ export function verifySalesRepresentativeInDb(
     return { id: Number(row.id), fullName: String(row.rep_name || row.full_name) };
   }
 
-  if (key.startsWith('user:')) {
-    const userId = Number(key.slice(5));
+  if (resolvedKey.startsWith('user:')) {
+    const userId = Number(resolvedKey.slice(5));
     const row = db
       .prepare(`SELECT id, full_name, sales_rep_name, password_hash, sales_password_hash, is_active FROM users WHERE id = ?`)
       .get(userId) as Record<string, unknown> | undefined;
@@ -196,7 +209,36 @@ export function verifySalesRepresentativeInDb(
     return { id: Number(row.id), fullName: displayName };
   }
 
+  if (rawKey.length > 0 && !/^\d+$/.test(rawKey)) {
+    // Allow matching by repName or username
+    const repRow = db
+      .prepare(`SELECT id, full_name, rep_name, password_hash, is_active FROM sales_representatives WHERE rep_name = ? COLLATE NOCASE`)
+      .get(rawKey) as Record<string, unknown> | undefined;
+    if (repRow && repRow.is_active && verifyPassword(password, String(repRow.password_hash))) {
+      return { id: Number(repRow.id), fullName: String(repRow.rep_name || repRow.full_name) };
+    }
+    const userRow = db
+      .prepare(`SELECT id, full_name, sales_rep_name, password_hash, sales_password_hash, is_active FROM users WHERE username = ? COLLATE NOCASE OR sales_rep_name = ? COLLATE NOCASE`)
+      .get(rawKey, rawKey) as Record<string, unknown> | undefined;
+    if (userRow && userRow.is_active) {
+      const salesHash = String(userRow.sales_password_hash || '');
+      const targetHash = salesHash.length > 0 ? salesHash : String(userRow.password_hash);
+      if (verifyPassword(password, targetHash)) {
+        const displayName = String(userRow.sales_rep_name || '').trim() || String(userRow.full_name);
+        return { id: Number(userRow.id), fullName: displayName };
+      }
+    }
+    throw new Error('Invalid sales representative ID or password.');
+  }
+
   if (salesRepId !== null && salesRepId > 0) {
+    const repRow = db
+      .prepare(`SELECT id, full_name, rep_name, password_hash, is_active FROM sales_representatives WHERE id = ?`)
+      .get(salesRepId) as Record<string, unknown> | undefined;
+    if (repRow && repRow.is_active && verifyPassword(password, String(repRow.password_hash))) {
+      return { id: Number(repRow.id), fullName: String(repRow.rep_name || repRow.full_name) };
+    }
+
     const row = db
       .prepare(`SELECT id, full_name, sales_rep_name, password_hash, sales_password_hash, is_active FROM users WHERE id = ?`)
       .get(salesRepId) as Record<string, unknown> | undefined;

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Download } from 'lucide-react';
 import { apiService } from '../lib/api.ts';
-import { formatCurrency, formatDateDDMMYYYY, getTodayISO } from '../lib/format.ts';
+import { formatCurrency, formatDateDDMMYYYY, shiftLocalDaysISO } from '../lib/format.ts';
 import { hasPermission } from '../lib/permissions.ts';
 import type { AuthUser, ReportsData, StoreSettings } from '../types.ts';
 
@@ -9,20 +9,32 @@ interface ReportsPageProps {
   token: string;
   user: AuthUser;
   settings: StoreSettings;
+  todayISO: string;
+  selectedDate: string;
+  dateFrom: string;
+  dateTo: string;
+  onDateRangeChange: (from: string, to: string) => void;
+  onOpenSalesForDate: (isoDate: string) => void;
 }
 
-export function ReportsPage({ token, user, settings }: ReportsPageProps) {
-  const today = getTodayISO();
-  const thirtyDaysAgo = new Date(Date.now() - 29 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
-
-  const [dateFrom, setDateFrom] = useState(thirtyDaysAgo);
-  const [dateTo, setDateTo] = useState(today);
+export function ReportsPage({
+  token,
+  user,
+  settings,
+  todayISO,
+  selectedDate,
+  dateFrom,
+  dateTo,
+  onDateRangeChange,
+  onOpenSalesForDate,
+}: ReportsPageProps) {
   const [report, setReport] = useState<ReportsData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
   const sym = settings.currencySymbol;
   const canExport = hasPermission(user, 'exportReports');
+  const canSales = hasPermission(user, 'sales');
 
   async function loadReport() {
     setLoading(true);
@@ -42,10 +54,8 @@ export function ReportsPage({ token, user, settings }: ReportsPageProps) {
   }, [token, dateFrom, dateTo]);
 
   function applyPreset(days: number) {
-    const end = getTodayISO();
-    const start = new Date(Date.now() - (days - 1) * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
-    setDateFrom(start);
-    setDateTo(end);
+    const start = shiftLocalDaysISO(-(days - 1), todayISO);
+    onDateRangeChange(start, todayISO);
   }
 
   function exportCSV() {
@@ -91,34 +101,49 @@ export function ReportsPage({ token, user, settings }: ReportsPageProps) {
 
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex items-center gap-1 rounded-lg bg-[#EAF3FA] p-0.5">
-            <button
-              type="button"
-              onClick={() => applyPreset(1)}
-              className="px-2.5 py-1 text-xs font-medium rounded-lg text-[#173B57] hover:bg-white transition-colors"
-            >
-              Today
-            </button>
-            <button
-              type="button"
-              onClick={() => applyPreset(7)}
-              className="px-2.5 py-1 text-xs font-medium rounded-lg text-[#173B57] hover:bg-white transition-colors"
-            >
-              7 Days
-            </button>
-            <button
-              type="button"
-              onClick={() => applyPreset(30)}
-              className="px-2.5 py-1 text-xs font-medium rounded-lg text-[#173B57] hover:bg-white transition-colors"
-            >
-              30 Days
-            </button>
+            {([
+              { days: 1, label: 'Today' },
+              { days: 7, label: '7 Days' },
+              { days: 30, label: '30 Days' },
+            ] as const).map((preset) => {
+              const expectedFrom = shiftLocalDaysISO(-(preset.days - 1), todayISO);
+              const isPresetActive = dateFrom === expectedFrom && dateTo === todayISO;
+              return (
+                <button
+                  key={preset.days}
+                  type="button"
+                  onClick={() => applyPreset(preset.days)}
+                  className={`px-2.5 py-1 text-xs font-medium rounded-lg transition-colors ${
+                    isPresetActive
+                      ? 'bg-[#2878B5] text-white shadow-xs'
+                      : 'text-[#173B57] hover:bg-white'
+                  }`}
+                >
+                  {preset.label}
+                </button>
+              );
+            })}
+            {selectedDate && selectedDate !== todayISO && (
+              <button
+                type="button"
+                onClick={() => onDateRangeChange(selectedDate, selectedDate)}
+                className={`px-2.5 py-1 text-xs font-medium rounded-lg transition-colors ${
+                  dateFrom === selectedDate && dateTo === selectedDate
+                    ? 'bg-[#2878B5] text-white shadow-xs'
+                    : 'text-[#2878B5] hover:bg-white'
+                }`}
+                title="Match active Sales History / Invoice filter date"
+              >
+                {formatDateDDMMYYYY(selectedDate)}
+              </button>
+            )}
           </div>
 
           <div className="flex items-center gap-1.5 rounded-lg border border-[#DCE3EC] bg-white px-2.5 py-1 text-xs">
             <input
               type="date"
               value={dateFrom}
-              onChange={(e) => setDateFrom(e.target.value)}
+              onChange={(e) => onDateRangeChange(e.target.value, dateTo)}
               className="font-mono text-[#263445] focus:outline-none"
               aria-label="Start date"
             />
@@ -126,7 +151,7 @@ export function ReportsPage({ token, user, settings }: ReportsPageProps) {
             <input
               type="date"
               value={dateTo}
-              onChange={(e) => setDateTo(e.target.value)}
+              onChange={(e) => onDateRangeChange(dateFrom, e.target.value)}
               className="font-mono text-[#263445] focus:outline-none"
               aria-label="End date"
             />
@@ -215,7 +240,30 @@ export function ReportsPage({ token, user, settings }: ReportsPageProps) {
                 <div className="space-y-1.5 max-h-40 overflow-y-auto pr-1">
                   {report.dailySales.map((day) => {
                     const pct = Math.max(4, Math.round((day.revenue / maxDailyRevenue) * 100));
-                    return (
+                    return canSales ? (
+                      <button
+                        key={day.date}
+                        type="button"
+                        onClick={() => onOpenSalesForDate(day.date)}
+                        title={`View bills for ${formatDateDDMMYYYY(day.date)} in Sales History`}
+                        className="w-full grid grid-cols-12 items-center gap-2 text-[11px] rounded-md px-1 py-0.5 hover:bg-[#EAF3FA]/70 transition-colors text-left"
+                      >
+                        <div className="col-span-3 sm:col-span-2 font-mono tabular-nums text-[#2878B5] underline-offset-2 hover:underline">
+                          {formatDateDDMMYYYY(day.date)}
+                        </div>
+                        <div className="col-span-5 sm:col-span-7">
+                          <div className="h-2.5 w-full rounded-full bg-[#EAF3FA] overflow-hidden">
+                            <div
+                              className="h-full rounded-full bg-[#173B57]"
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                        </div>
+                        <div className="col-span-4 sm:col-span-3 text-right tabular-nums font-semibold text-[#173B57]">
+                          {formatCurrency(day.revenue, sym)} ({day.bills})
+                        </div>
+                      </button>
+                    ) : (
                       <div key={day.date} className="grid grid-cols-12 items-center gap-2 text-[11px]">
                         <div className="col-span-3 sm:col-span-2 font-mono tabular-nums text-[#5A6B7F]">
                           {formatDateDDMMYYYY(day.date)}

@@ -21,6 +21,8 @@ export function getAuthStatus(_req: Request, res: Response): void {
   res.json({
     needsAdminSetup: !isAdminPasscodeSet() && adminCount === 0,
     shopName: settings.shopName,
+    logoDataUrl: settings.logoDataUrl,
+    themeId: settings.themeId,
   });
 }
 

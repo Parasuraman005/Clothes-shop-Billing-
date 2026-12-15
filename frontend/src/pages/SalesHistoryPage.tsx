@@ -13,7 +13,6 @@ import {
   formatCurrency,
   formatDateDDMMYYYY,
   formatTimeFromISO,
-  getTodayISO,
   parseDDMMYYYYToISO,
 } from '../lib/format.ts';
 import { hasPermission } from '../lib/permissions.ts';
@@ -25,14 +24,28 @@ interface SalesHistoryPageProps {
   token: string;
   user: AuthUser;
   settings: StoreSettings;
+  todayISO: string;
+  selectedDate: string;
+  showAllDates: boolean;
+  onSelectDate: (isoDate: string) => void;
+  onToggleShowAllDates: (showAll: boolean) => void;
+  onOpenReportsForDate: (isoDate: string) => void;
   onSalesChanged: () => void;
 }
 
-export function SalesHistoryPage({ token, user, settings, onSalesChanged }: SalesHistoryPageProps) {
-  const todayISO = getTodayISO();
-  const [selectedISO, setSelectedISO] = useState<string>(todayISO);
-  const [dateInputText, setDateInputText] = useState<string>(formatDateDDMMYYYY(todayISO));
-  const [showAllDates, setShowAllDates] = useState(false);
+export function SalesHistoryPage({
+  token,
+  user,
+  settings,
+  todayISO,
+  selectedDate,
+  showAllDates,
+  onSelectDate,
+  onToggleShowAllDates,
+  onOpenReportsForDate,
+  onSalesChanged,
+}: SalesHistoryPageProps) {
+  const [dateInputText, setDateInputText] = useState<string>(formatDateDDMMYYYY(selectedDate));
   const [searchQuery, setSearchQuery] = useState('');
 
   const [bills, setBills] = useState<Bill[]>([]);
@@ -54,13 +67,18 @@ export function SalesHistoryPage({ token, user, settings, onSalesChanged }: Sale
   const sym = settings.currencySymbol;
   const canEditBills = hasPermission(user, 'editBills');
   const canDeleteBills = hasPermission(user, 'deleteBills');
+  const canReports = hasPermission(user, 'reports');
+
+  useEffect(() => {
+    setDateInputText(formatDateDDMMYYYY(selectedDate));
+  }, [selectedDate]);
 
   async function loadBills() {
     setLoading(true);
     setError('');
     try {
       const res = await apiService.bills.list(token, {
-        date: !showAllDates && selectedISO ? selectedISO : undefined,
+        date: !showAllDates && selectedDate ? selectedDate : undefined,
       });
       setBills(res.bills);
     } catch (err) {
@@ -72,21 +90,21 @@ export function SalesHistoryPage({ token, user, settings, onSalesChanged }: Sale
 
   useEffect(() => {
     loadBills();
-  }, [token, selectedISO, showAllDates]);
+  }, [token, selectedDate, showAllDates]);
 
   function handleDDMMYYYYChange(val: string) {
     setDateInputText(val);
     const parsed = parseDDMMYYYYToISO(val);
     if (parsed) {
-      setShowAllDates(false);
-      setSelectedISO(parsed);
+      onToggleShowAllDates(false);
+      onSelectDate(parsed);
     }
   }
 
   function handleCalendarPickerChange(iso: string) {
     if (!iso) return;
-    setShowAllDates(false);
-    setSelectedISO(iso);
+    onToggleShowAllDates(false);
+    onSelectDate(iso);
     setDateInputText(formatDateDDMMYYYY(iso));
   }
 
@@ -179,7 +197,7 @@ export function SalesHistoryPage({ token, user, settings, onSalesChanged }: Sale
           <span className="text-xs font-normal text-[#5A6B7F]">
             {showAllDates
               ? 'Showing all recorded transactions'
-              : `Transactions for ${formatDateDDMMYYYY(selectedISO)}`}
+              : `Transactions for ${formatDateDDMMYYYY(selectedDate)}`}
           </span>
         </div>
 
@@ -209,16 +227,29 @@ export function SalesHistoryPage({ token, user, settings, onSalesChanged }: Sale
             />
             <input
               type="date"
-              value={selectedISO}
+              value={selectedDate}
               onChange={(e) => handleCalendarPickerChange(e.target.value)}
               aria-label="Pick date from calendar"
               className="w-4 text-xs text-[#5A6B7F] cursor-pointer focus:outline-none"
             />
           </div>
 
+          {(selectedDate !== todayISO || showAllDates) && (
+            <button
+              type="button"
+              onClick={() => {
+                onToggleShowAllDates(false);
+                onSelectDate(todayISO);
+              }}
+              className="rounded-lg border border-[#DCE3EC] bg-[#EAF3FA] px-2.5 py-1.5 text-xs font-semibold text-[#173B57] hover:bg-[#d8eaf8] whitespace-nowrap shrink-0"
+            >
+              Today
+            </button>
+          )}
+
           <button
             type="button"
-            onClick={() => setShowAllDates((prev) => !prev)}
+            onClick={() => onToggleShowAllDates(!showAllDates)}
             className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
               showAllDates
                 ? 'border-[#2878B5] bg-[#2878B5] text-white'
@@ -227,6 +258,16 @@ export function SalesHistoryPage({ token, user, settings, onSalesChanged }: Sale
           >
             {showAllDates ? 'Selected Date Only' : 'All Dates'}
           </button>
+
+          {canReports && !showAllDates && (
+            <button
+              type="button"
+              onClick={() => onOpenReportsForDate(selectedDate)}
+              className="rounded-lg border border-[#DCE3EC] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#2878B5] hover:bg-[#EAF3FA] whitespace-nowrap shrink-0"
+            >
+              View in Reports
+            </button>
+          )}
         </div>
       </div>
 
@@ -246,7 +287,7 @@ export function SalesHistoryPage({ token, user, settings, onSalesChanged }: Sale
             </div>
           </div>
           <div className="text-[11px] text-[#5A6B7F] text-right">
-            {showAllDates ? 'All dates' : formatDateDDMMYYYY(selectedISO)}
+            {showAllDates ? 'All dates' : formatDateDDMMYYYY(selectedDate)}
           </div>
         </div>
 

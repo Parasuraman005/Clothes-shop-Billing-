@@ -1,9 +1,11 @@
 import type {
   AuthUser,
   Bill,
+  Customer,
   DashboardSummary,
   PaymentMode,
   Product,
+  ProductCategory,
   ReportsData,
   SalesRepOption,
   SalesRepresentative,
@@ -13,7 +15,7 @@ import type {
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '');
 
-export class ApiError extends Error {
+class ApiError extends Error {
   status: number;
   constructor(message: string, status: number) {
     super(message);
@@ -21,7 +23,7 @@ export class ApiError extends Error {
   }
 }
 
-export async function apiRequest<T>(
+async function apiRequest<T>(
   path: string,
   options: {
     method?: string;
@@ -55,7 +57,10 @@ export async function apiRequest<T>(
 
 export const apiService = {
   auth: {
-    status: () => apiRequest<{ needsAdminSetup: boolean; shopName: string }>('/api/auth/status'),
+    status: () =>
+      apiRequest<{ needsAdminSetup: boolean; shopName: string; logoDataUrl: string; themeId: string }>(
+        '/api/auth/status'
+      ),
     login: (body: { username: string; password: string }) =>
       apiRequest<{ token: string; user: AuthUser }>('/api/auth/login', { method: 'POST', body }),
     setupAdmin: (body: {
@@ -70,11 +75,24 @@ export const apiService = {
       apiRequest<{ summary: DashboardSummary; settings: StoreSettings }>('/api/dashboard', { token }),
   },
   settings: {
-    get: (token: string) => apiRequest<{ settings: StoreSettings }>('/api/settings', { token }),
     update: (token: string, body: StoreSettings) =>
       apiRequest<{ settings: StoreSettings }>('/api/settings', { method: 'PUT', token, body }),
   },
+  customers: {
+    search: (token: string, query: string) =>
+      apiRequest<{ customers: Customer[] }>(
+        `/api/customers?search=${encodeURIComponent(query)}`,
+        { token }
+      ),
+  },
+  categories: {
+    list: (token: string) => apiRequest<{ categories: ProductCategory[] }>('/api/categories', { token }),
+    create: (token: string, body: { name: string; description: string }) =>
+      apiRequest<{ category: ProductCategory }>('/api/categories', { method: 'POST', token, body }),
+  },
   products: {
+    nextCode: (token: string) =>
+      apiRequest<{ nextProductCode: string }>('/api/products/next-code', { token }),
     list: (token: string, search?: string) => {
       const q = search ? `?search=${encodeURIComponent(search)}` : '';
       return apiRequest<{ products: Product[] }>(`/api/products${q}`, { token });

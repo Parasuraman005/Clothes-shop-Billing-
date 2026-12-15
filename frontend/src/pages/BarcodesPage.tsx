@@ -47,6 +47,10 @@ export function BarcodesPage({ token, user, settings }: BarcodesPageProps) {
 
   const sym = settings.currencySymbol;
   const canPrint = hasPermission(user, 'printBarcodes');
+  const labelPrinterCfg = settings.printerConfig?.labelPrinter;
+  const defaultLabelCopies = Math.max(1, Math.min(100, labelPrinterCfg?.copiesPerLabel ?? 2));
+  const showShopNameOnLabel = labelPrinterCfg?.showShopNameOnLabel !== false;
+  const showPriceOnLabel = labelPrinterCfg?.showPriceOnLabel !== false;
 
   useEffect(() => {
     async function load() {
@@ -64,7 +68,7 @@ export function BarcodesPage({ token, user, settings }: BarcodesPageProps) {
               size: first.size,
               colour: first.colour,
               price: first.sellingPrice,
-              copies: 4,
+              copies: Math.max(1, Math.min(100, labelPrinterCfg?.copiesPerLabel ?? 4)),
             },
           ]);
         }
@@ -103,7 +107,7 @@ export function BarcodesPage({ token, user, settings }: BarcodesPageProps) {
           size: product.size,
           colour: product.colour,
           price: product.sellingPrice,
-          copies: 2,
+          copies: defaultLabelCopies,
         },
       ];
     });
@@ -260,8 +264,15 @@ export function BarcodesPage({ token, user, settings }: BarcodesPageProps) {
 
         {/* Right: Printable Barcode Sheet Preview */}
         <div className="lg:col-span-7 bg-white rounded-xl border border-[#DCE3EC] shadow-[0_1px_3px_rgba(23,59,87,0.06)] p-3.5 flex flex-col min-h-0">
-          <div className="shrink-0 flex items-center justify-between mb-2 no-print">
-            <h3 className="text-xs font-bold text-[#173B57]">Label Sheet Preview (Code 128B)</h3>
+          <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 mb-2 no-print">
+            <div>
+              <h3 className="text-xs font-bold text-[#173B57]">Label Sheet Preview (Code 128B)</h3>
+              {labelPrinterCfg && (
+                <div className="text-[10px] text-[#5A6B7F]">
+                  Printer: {labelPrinterCfg.printerName} · {labelPrinterCfg.labelType}
+                </div>
+              )}
+            </div>
             <span className="text-xs text-[#2878B5] font-medium tabular-nums">{expandedLabels.length} tags ready</span>
           </div>
 
@@ -279,9 +290,11 @@ export function BarcodesPage({ token, user, settings }: BarcodesPageProps) {
                   key={`${lbl.key}-${idx}`}
                   className="bg-white border border-[#DCE3EC] rounded-lg p-2 text-center flex flex-col justify-between"
                 >
-                  <div className="text-[9px] font-bold uppercase tracking-wider text-[#173B57] truncate">
-                    {settings.shopName}
-                  </div>
+                  {showShopNameOnLabel && (
+                    <div className="text-[9px] font-bold uppercase tracking-wider text-[#173B57] truncate">
+                      {settings.shopName}
+                    </div>
+                  )}
                   <div className="text-[11px] font-semibold text-[#263445] truncate mt-0.5">
                     {lbl.name}
                   </div>
@@ -293,9 +306,11 @@ export function BarcodesPage({ token, user, settings }: BarcodesPageProps) {
                   </div>
                   <div className="flex items-center justify-between text-[10px] font-mono tabular-nums pt-0.5 border-t border-[#EEF2F6]">
                     <span className="text-[#5A6B7F]">{lbl.barcode}</span>
-                    <strong className="text-xs text-[#173B57]">
-                      {formatCurrency(lbl.price, sym)}
-                    </strong>
+                    {showPriceOnLabel && (
+                      <strong className="text-xs text-[#173B57]">
+                        {formatCurrency(lbl.price, sym)}
+                      </strong>
+                    )}
                   </div>
                 </div>
               ))

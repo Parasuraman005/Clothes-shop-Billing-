@@ -9,93 +9,106 @@ import {
   Settings,
   Users,
 } from 'lucide-react';
-import type { AuthUser, DashboardSummary, ModuleKey, StoreSettings } from '../types.ts';
-import { formatCurrency } from '../lib/format.ts';
+import { DEFAULT_DASHBOARD_CARDS } from '../../../shared/settingsDefaults.ts';
+import type {
+  AuthUser,
+  DashboardSummary,
+  ModuleKey,
+  ShortcutActionId,
+  StoreSettings,
+} from '../types.ts';
+import { formatCurrency, formatDateDDMMYYYY } from '../lib/format.ts';
 
 interface DashboardPageProps {
   user: AuthUser;
   settings: StoreSettings;
   summary: DashboardSummary | null;
+  todayISO: string;
+  selectedDate: string;
   onNavigate: (module: ModuleKey) => void;
+  onOpenSalesForDate: (isoDate: string) => void;
+  onOpenReportsForRange: (from: string, to: string) => void;
 }
 
-interface DashboardCardDef {
-  key: Exclude<ModuleKey, 'dashboard'>;
-  title: string;
-  description: string;
+interface CardVisualMeta {
   icon: typeof Receipt;
   accentClass: string;
+  shortcutId: ShortcutActionId;
   getMetric: (summary: DashboardSummary | null, currency: string) => string;
 }
 
-const DASHBOARD_CARDS: DashboardCardDef[] = [
-  {
-    key: 'billing',
-    title: 'Billing',
-    description: 'Fast POS checkout, barcode lookup, and thermal receipt printing',
+const CARD_VISUAL_META: Record<Exclude<ModuleKey, 'dashboard'>, CardVisualMeta> = {
+  billing: {
     icon: Receipt,
     accentClass: 'bg-[#173B57] text-white group-hover:bg-[#2878B5]',
+    shortcutId: 'nav_billing',
     getMetric: (s, cur) => (s ? `${formatCurrency(s.todaySalesTotal, cur)} today` : 'Ready for checkout'),
   },
-  {
-    key: 'inventory',
-    title: 'Inventory',
-    description: 'Garment stock levels, sizes, colours, and retail pricing',
+  inventory: {
     icon: Boxes,
     accentClass: 'bg-[#EAF3FA] text-[#173B57] group-hover:bg-[#2878B5] group-hover:text-white',
+    shortcutId: 'nav_inventory',
     getMetric: (s) => (s ? `${s.totalProducts} products · ${s.lowStockCount} low stock` : 'Manage catalog'),
   },
-  {
-    key: 'invoices',
-    title: 'Invoice Entry',
-    description: 'Supplier purchase invoices and pending payment settlements',
+  invoices: {
     icon: FileSpreadsheet,
     accentClass: 'bg-[#EAF3FA] text-[#173B57] group-hover:bg-[#2878B5] group-hover:text-white',
+    shortcutId: 'nav_invoices',
     getMetric: (s) => (s ? `${s.pendingInvoicesCount} unpaid invoices` : 'Supplier ledger'),
   },
-  {
-    key: 'sales',
-    title: 'Sales History',
-    description: 'Daily bill register, payment mode breakdown, and reprints',
+  sales: {
     icon: History,
     accentClass: 'bg-[#EAF3FA] text-[#173B57] group-hover:bg-[#2878B5] group-hover:text-white',
+    shortcutId: 'nav_sales',
     getMetric: (s) => (s ? `${s.todayBillsCount} bills today` : 'Transaction archive'),
   },
-  {
-    key: 'users',
-    title: 'Users & Sales Representatives',
-    description: 'Staff accounts, roles, module access, and POS verification',
+  users: {
     icon: Users,
     accentClass: 'bg-[#EAF3FA] text-[#173B57] group-hover:bg-[#2878B5] group-hover:text-white',
+    shortcutId: 'nav_users',
     getMetric: (s) => (s ? `${s.activeStaffCount} active accounts` : 'Access control'),
   },
-  {
-    key: 'reports',
-    title: 'Reports',
-    description: 'Revenue trends, sales rep performance, and stock valuation',
+  reports: {
     icon: BarChart3,
     accentClass: 'bg-[#EAF3FA] text-[#173B57] group-hover:bg-[#2878B5] group-hover:text-white',
+    shortcutId: 'nav_reports',
     getMetric: () => 'Analytics & CSV export',
   },
-  {
-    key: 'barcodes',
-    title: 'Barcodes',
-    description: 'Generate and print scannable Code 128 garment price tags',
+  barcodes: {
     icon: Barcode,
     accentClass: 'bg-[#EAF3FA] text-[#173B57] group-hover:bg-[#2878B5] group-hover:text-white',
+    shortcutId: 'nav_barcodes',
     getMetric: () => 'Label sheet generator',
   },
-  {
-    key: 'settings',
-    title: 'Settings',
-    description: 'Store profile, GSTIN, tax percentage, and thermal printer setup',
+  settings: {
     icon: Settings,
     accentClass: 'bg-[#EAF3FA] text-[#173B57] group-hover:bg-[#2878B5] group-hover:text-white',
+    shortcutId: 'nav_settings',
     getMetric: (s) => (s ? 'Store & POS configuration' : 'Store configuration'),
   },
-];
+};
 
-export function DashboardPage({ user, settings, summary, onNavigate }: DashboardPageProps) {
+export function DashboardPage({
+  user,
+  settings,
+  summary,
+  todayISO,
+  selectedDate,
+  onNavigate,
+  onOpenSalesForDate,
+  onOpenReportsForRange,
+}: DashboardPageProps) {
+  const configuredCards =
+    settings.pageConfig?.dashboardCards?.length > 0
+      ? settings.pageConfig.dashboardCards
+      : DEFAULT_DASHBOARD_CARDS;
+
+  const visibleCards = configuredCards.filter((card) => card.visible !== false);
+  const shortcutById = new Map((settings.shortcuts ?? []).map((s) => [s.id, s.combo]));
+  const canSettings = user.role === 'admin' || user.permissions.settings;
+  const canSales = user.role === 'admin' || user.permissions.sales;
+  const canReports = user.role === 'admin' || user.permissions.reports;
+
   return (
     <div className="h-full flex flex-col justify-between gap-2">
       <div className="bg-white border border-[#DCE3EC] rounded-xl px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 shadow-[0_1px_3px_rgba(23,59,87,0.05)]">
@@ -107,18 +120,63 @@ export function DashboardPage({ user, settings, summary, onNavigate }: Dashboard
         </div>
         {summary && (
           <div className="flex flex-wrap items-center gap-3 text-xs text-[#5A6B7F] tabular-nums">
-            <span>
-              Today&apos;s Revenue:{' '}
-              <strong className="font-semibold text-[#173B57]">
-                {formatCurrency(summary.todaySalesTotal, settings.currencySymbol)}
-              </strong>
+            <span className="font-mono font-semibold text-[#173B57]">
+              {formatDateDDMMYYYY(todayISO)}
             </span>
             <span aria-hidden="true" className="text-[#CBD5E1]">
               ·
             </span>
-            <span>
-              Bills Issued: <strong className="font-semibold text-[#263445]">{summary.todayBillsCount}</strong>
+            {canReports ? (
+              <button
+                type="button"
+                onClick={() => onOpenReportsForRange(todayISO, todayISO)}
+                className="hover:text-[#2878B5] transition-colors"
+                title="Open today's report"
+              >
+                Today&apos;s Revenue:{' '}
+                <strong className="font-semibold text-[#173B57]">
+                  {formatCurrency(summary.todaySalesTotal, settings.currencySymbol)}
+                </strong>
+              </button>
+            ) : (
+              <span>
+                Today&apos;s Revenue:{' '}
+                <strong className="font-semibold text-[#173B57]">
+                  {formatCurrency(summary.todaySalesTotal, settings.currencySymbol)}
+                </strong>
+              </span>
+            )}
+            <span aria-hidden="true" className="text-[#CBD5E1]">
+              ·
             </span>
+            {canSales ? (
+              <button
+                type="button"
+                onClick={() => onOpenSalesForDate(todayISO)}
+                className="hover:text-[#2878B5] transition-colors"
+                title="Open today's bills in Sales History"
+              >
+                Bills Issued: <strong className="font-semibold text-[#263445]">{summary.todayBillsCount}</strong>
+              </button>
+            ) : (
+              <span>
+                Bills Issued: <strong className="font-semibold text-[#263445]">{summary.todayBillsCount}</strong>
+              </span>
+            )}
+            {selectedDate && selectedDate !== todayISO && canSales && (
+              <>
+                <span aria-hidden="true" className="text-[#CBD5E1]">
+                  ·
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onOpenSalesForDate(selectedDate)}
+                  className="text-[#2878B5] font-semibold hover:underline"
+                >
+                  Active Date: {formatDateDDMMYYYY(selectedDate)}
+                </button>
+              </>
+            )}
             <span aria-hidden="true" className="text-[#CBD5E1]">
               ·
             </span>
@@ -132,46 +190,76 @@ export function DashboardPage({ user, settings, summary, onNavigate }: Dashboard
         )}
       </div>
 
-      {/* Eight navigation cards: 4 cards per row on desktop, zero wasted gaps */}
-      <div className="flex-1 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
-        {DASHBOARD_CARDS.map((card) => {
-          const Icon = card.icon;
-          const allowed = user.role === 'admin' || user.permissions[card.key];
-          return (
+      {/* Configured Dashboard Navigation Cards */}
+      {visibleCards.length === 0 ? (
+        <div className="flex-1 bg-white border border-[#DCE3EC] rounded-xl flex flex-col items-center justify-center p-8 text-center">
+          <p className="text-sm font-semibold text-[#173B57]">All dashboard cards are currently hidden.</p>
+          <p className="mt-1 text-xs text-[#5A6B7F]">
+            Re-enable menu cards from Settings → Page Settings or use the top navigation bar.
+          </p>
+          {canSettings && (
             <button
-              key={card.key}
               type="button"
-              disabled={!allowed}
-              onClick={() => allowed && onNavigate(card.key)}
-              className={`group relative flex flex-col justify-between text-left rounded-xl border p-4 transition-all duration-150 ${
-                allowed
-                  ? 'bg-white border-[#DCE3EC] shadow-[0_1px_3px_rgba(23,59,87,0.06)] hover:border-[#2878B5] hover:shadow-md cursor-pointer'
-                  : 'bg-[#F5F7FA] border-[#DCE3EC]/70 opacity-60 cursor-not-allowed'
-              }`}
+              onClick={() => onNavigate('settings')}
+              className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-[#2878B5] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1f6397]"
             >
-              <div className="flex items-start justify-between gap-2">
-                <div
-                  className={`flex h-10 w-10 items-center justify-center rounded-xl transition-colors duration-150 ${card.accentClass}`}
-                >
-                  <Icon className="h-5 w-5" />
-                </div>
-                {allowed && (
-                  <ArrowUpRight className="h-4 w-4 text-[#94A3B8] group-hover:text-[#2878B5] transition-colors" />
-                )}
-              </div>
-
-              <div className="my-2">
-                <h3 className="text-sm font-bold text-[#173B57]">{card.title}</h3>
-                <p className="mt-1 text-xs font-normal text-[#5A6B7F] leading-snug">{card.description}</p>
-              </div>
-
-              <div className="pt-2 border-t border-[#EAF3FA] text-xs font-medium text-[#2878B5] tabular-nums">
-                {allowed ? card.getMetric(summary, settings.currencySymbol) : 'Permission required'}
-              </div>
+              <Settings className="h-3.5 w-3.5" />
+              <span>Open Page Settings</span>
             </button>
-          );
-        })}
-      </div>
+          )}
+        </div>
+      ) : (
+        <div className="flex-1 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+          {visibleCards.map((card) => {
+            const meta = CARD_VISUAL_META[card.key];
+            if (!meta) return null;
+            const Icon = meta.icon;
+            const allowed = user.role === 'admin' || user.permissions[card.key];
+            const shortcutCombo = shortcutById.get(meta.shortcutId) || card.shortcutHint;
+
+            return (
+              <button
+                key={card.key}
+                type="button"
+                disabled={!allowed}
+                onClick={() => allowed && onNavigate(card.key)}
+                className={`group relative flex flex-col justify-between text-left rounded-xl border p-4 transition-all duration-150 ${
+                  allowed
+                    ? 'bg-white border-[#DCE3EC] shadow-[0_1px_3px_rgba(23,59,87,0.06)] hover:border-[#2878B5] hover:shadow-md cursor-pointer'
+                    : 'bg-[#F5F7FA] border-[#DCE3EC]/70 opacity-60 cursor-not-allowed'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div
+                    className={`flex h-10 w-10 items-center justify-center rounded-xl transition-colors duration-150 ${meta.accentClass}`}
+                  >
+                    <Icon className="h-5 w-5" />
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {allowed && shortcutCombo && (
+                      <span className="text-[10px] font-mono text-[#5A6B7F] bg-[#F5F7FA] border border-[#DCE3EC] rounded px-1.5 py-0.5">
+                        {shortcutCombo}
+                      </span>
+                    )}
+                    {allowed && (
+                      <ArrowUpRight className="h-4 w-4 text-[#94A3B8] group-hover:text-[#2878B5] transition-colors" />
+                    )}
+                  </div>
+                </div>
+
+                <div className="my-2">
+                  <h3 className="text-sm font-bold text-[#173B57]">{card.title}</h3>
+                  <p className="mt-1 text-xs font-normal text-[#5A6B7F] leading-snug">{card.description}</p>
+                </div>
+
+                <div className="pt-2 border-t border-[#EAF3FA] text-xs font-medium text-[#2878B5] tabular-nums">
+                  {allowed ? meta.getMetric(summary, settings.currencySymbol) : 'Permission required'}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

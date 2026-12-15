@@ -48,6 +48,7 @@ export function createBill(req: AuthenticatedRequest, res: Response): void {
   try {
     const bill = processBillTransaction(
       {
+        customerId: b.customerId !== undefined && b.customerId !== null ? Number(b.customerId) : null,
         customerName: String(b.customerName || 'Walk-in Customer'),
         customerPhone: String(b.customerPhone || ''),
         customerAddress: String(b.customerAddress || ''),

@@ -1,6 +1,8 @@
+import { getLocalTodayISO } from '../../shared/dateUtils.ts';
 import type { Bill, BillItem, PaymentMode } from '../../shared/types.ts';
 import { db } from '../config/connection.ts';
 import { logAudit } from './auditQueries.ts';
+import { upsertCustomerForBill } from './customerQueries.ts';
 import { getProductById } from './productQueries.ts';
 import { verifySalesRepresentativeInDb, type PasswordVerifier } from './salesRepQueries.ts';
 import { getSettings } from './settingsQueries.ts';
@@ -11,6 +13,7 @@ function mapBillRow(row: Record<string, unknown>, items: BillItem[]): Bill {
     billNumber: String(row.bill_number),
     billDate: String(row.bill_date),
     billTimestamp: String(row.bill_timestamp),
+    customerId: row.customer_id !== null && row.customer_id !== undefined ? Number(row.customer_id) : null,
     customerName: String(row.customer_name),
     customerPhone: String(row.customer_phone || ''),
     customerAddress: String(row.customer_address || ''),
@@ -27,12 +30,22 @@ function mapBillRow(row: Record<string, unknown>, items: BillItem[]): Bill {
 }
 
 function getBillItems(billId: number): BillItem[] {
-  const rows = db.prepare('SELECT * FROM bill_items WHERE bill_id = ? ORDER BY id ASC').all(billId) as Record<string, unknown>[];
+  const rows = db
+    .prepare(`
+      SELECT bi.*, p.category AS joined_category, p.gst_rate AS joined_gst_rate
+      FROM bill_items bi
+      LEFT JOIN products p ON p.id = bi.product_id
+      WHERE bi.bill_id = ?
+      ORDER BY bi.id ASC
+    `)
+    .all(billId) as Record<string, unknown>[];
   return rows.map((r) => ({
     id: Number(r.id),
     productId: Number(r.product_id || 0),
     barcode: String(r.barcode),
     productName: String(r.product_name),
+    category: String(r.category || r.joined_category || ''),
+    gstRate: String(r.gst_rate || r.joined_gst_rate || '5') as BillItem['gstRate'],
     size: String(r.size || ''),
     colour: String(r.colour || ''),
     rate: Number(r.rate),
@@ -72,6 +85,7 @@ export function listBills(filters: { date?: string; search?: string }): Bill[] {
 
 export function processBillTransaction(
   input: {
+    customerId?: number | null;
     customerName: string;
     customerPhone: string;
     customerAddress: string;
@@ -98,6 +112,13 @@ export function processBillTransaction(
     );
     const settings = getSettings();
 
+    const resolvedCustomerId = upsertCustomerForBill({
+      customerId: input.customerId ?? null,
+      name: input.customerName,
+      phone: input.customerPhone,
+      address: input.customerAddress,
+    });
+
     // Merge duplicate productIds defensively
     const mergedMap = new Map<number, number>();
     for (const item of input.items) {
@@ -122,15 +143,19 @@ export function processBillTransaction(
         );
       }
 
-      const amount = Number((product.sellingPrice * qty).toFixed(2));
+      const unitRate =
+        product.offerRate !== null && product.offerRate > 0 ? product.offerRate : product.sellingPrice;
+      const amount = Number((unitRate * qty).toFixed(2));
       subtotal += amount;
       verifiedItems.push({
         productId: product.id,
         barcode: product.barcode,
         productName: product.name,
+        category: product.category,
+        gstRate: product.gstRate,
         size: product.size,
         colour: product.colour,
-        rate: product.sellingPrice,
+        rate: unitRate,
         quantity: qty,
         amount,
       });
@@ -142,7 +167,7 @@ export function processBillTransaction(
     const totalAmount = Number((taxableBase + taxAmount).toFixed(2));
 
     const now = new Date();
-    const billDate = now.toISOString().slice(0, 10);
+    const billDate = getLocalTodayISO(now);
     const dateCompact = billDate.replace(/-/g, '');
 
     const todayCountRow = db
@@ -159,13 +184,14 @@ export function processBillTransaction(
 
     const billResult = db.prepare(`
       INSERT INTO bills (
-        bill_number, bill_date, bill_timestamp, customer_name, customer_phone, customer_address,
+        bill_number, bill_date, bill_timestamp, customer_id, customer_name, customer_phone, customer_address,
         subtotal, tax_amount, discount_amount, total_amount, payment_mode, sales_rep_id, sales_rep_name, created_by
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       billNumber,
       billDate,
       now.toISOString(),
+      resolvedCustomerId,
       input.customerName.trim() || 'Walk-in Customer',
       input.customerPhone.trim(),
       input.customerAddress.trim(),
@@ -181,8 +207,8 @@ export function processBillTransaction(
 
     const billId = Number(billResult.lastInsertRowid);
     const insertItemStmt = db.prepare(`
-      INSERT INTO bill_items (bill_id, product_id, barcode, product_name, size, colour, rate, quantity, amount)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO bill_items (bill_id, product_id, barcode, product_name, category, gst_rate, size, colour, rate, quantity, amount)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     const updateStockStmt = db.prepare(`
       UPDATE products SET available_qty = available_qty - ?, updated_at = ? WHERE id = ? AND available_qty >= ?
@@ -194,6 +220,8 @@ export function processBillTransaction(
         item.productId,
         item.barcode,
         item.productName,
+        item.category || '',
+        item.gstRate || '5',
         item.size,
         item.colour,
         item.rate,

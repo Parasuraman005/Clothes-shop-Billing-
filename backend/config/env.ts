@@ -5,8 +5,7 @@ const RUNTIME_SECRET = crypto.randomBytes(32).toString('hex');
 
 export const SERVER_PORT = Number(process.env.PORT) || 3000;
 export const IS_PRODUCTION = process.env.NODE_ENV === 'production';
-export const ROOT_DIR = process.cwd();
-export const FRONTEND_DIR = path.resolve(ROOT_DIR, 'frontend');
+const ROOT_DIR = process.cwd();
 export const FRONTEND_DIST_DIR = path.resolve(ROOT_DIR, 'dist');
 export const VITE_CONFIG_PATH = path.resolve(ROOT_DIR, 'vite.config.ts');
 

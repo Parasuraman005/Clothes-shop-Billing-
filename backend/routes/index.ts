@@ -1,6 +1,8 @@
 import { Router } from 'express';
 import authRoutes from './authRoutes.ts';
 import billRoutes from './billRoutes.ts';
+import categoryRoutes from './categoryRoutes.ts';
+import customerRoutes from './customerRoutes.ts';
 import dashboardRoutes from './dashboardRoutes.ts';
 import invoiceRoutes from './invoiceRoutes.ts';
 import productRoutes from './productRoutes.ts';
@@ -16,6 +18,8 @@ apiRouter.get('/health', (_req, res) => {
 });
 
 apiRouter.use('/auth', authRoutes);
+apiRouter.use('/customers', customerRoutes);
+apiRouter.use('/categories', categoryRoutes);
 apiRouter.use('/dashboard', dashboardRoutes);
 apiRouter.use('/settings', settingsRoutes);
 apiRouter.use('/products', productRoutes);

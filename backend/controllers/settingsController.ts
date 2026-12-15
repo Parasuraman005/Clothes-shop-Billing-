@@ -16,6 +16,10 @@ export function saveSettings(req: AuthenticatedRequest, res: Response): void {
     res.status(400).json({ error: 'Shop address is required.' });
     return;
   }
-  const updated = updateSettings(body, req.authUser!.id, req.authUser!.username);
-  res.json({ settings: updated });
+  try {
+    const updated = updateSettings(body, req.authUser!.id, req.authUser!.username);
+    res.json({ settings: updated });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to update settings.' });
+  }
 }

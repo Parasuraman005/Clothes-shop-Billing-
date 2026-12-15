@@ -1,10 +1,21 @@
-import type { Product } from '../../shared/types.ts';
+import type { GstRateOption, Product } from '../../shared/types.ts';
 import { db } from '../config/connection.ts';
 import { logAudit } from './auditQueries.ts';
 
+const VALID_GST_RATES: GstRateOption[] = ['0', '5', '6', '12', '18', '24', 'Exempted'];
+
+function normalizeGstRate(raw: unknown): GstRateOption {
+  const str = String(raw ?? '5').trim();
+  return VALID_GST_RATES.includes(str as GstRateOption) ? (str as GstRateOption) : '5';
+}
+
 function mapProductRow(row: Record<string, unknown>): Product {
+  const id = Number(row.id);
+  const code = String(row.product_code || '').trim() || `PRD-${String(id).padStart(3, '0')}`;
+  const offerRaw = row.offer_rate;
   return {
-    id: Number(row.id),
+    id,
+    productCode: code,
     barcode: String(row.barcode),
     name: String(row.name),
     category: String(row.category),
@@ -13,11 +24,25 @@ function mapProductRow(row: Record<string, unknown>): Product {
     brand: String(row.brand || ''),
     purchasePrice: Number(row.purchase_price),
     sellingPrice: Number(row.selling_price),
+    offerRate: offerRaw !== null && offerRaw !== undefined ? Number(offerRaw) : null,
+    gstRate: normalizeGstRate(row.gst_rate),
+    gstInclusive: row.gst_inclusive === undefined ? true : Boolean(row.gst_inclusive),
     availableQty: Number(row.available_qty),
     minStockLevel: Number(row.min_stock_level),
     createdAt: String(row.created_at),
     updatedAt: String(row.updated_at),
   };
+}
+
+export function getNextProductCode(): string {
+  const maxRow = db.prepare('SELECT COALESCE(MAX(id), 0) AS max_id FROM products').get() as { max_id: number };
+  let seq = maxRow.max_id + 1;
+  let code = `PRD-${String(seq).padStart(3, '0')}`;
+  while (db.prepare('SELECT id FROM products WHERE product_code = ?').get(code)) {
+    seq += 1;
+    code = `PRD-${String(seq).padStart(3, '0')}`;
+  }
+  return code;
 }
 
 export function listProducts(search?: string): Product[] {
@@ -26,11 +51,11 @@ export function listProducts(search?: string): Product[] {
     const rows = db
       .prepare(`
         SELECT * FROM products
-        WHERE barcode LIKE ? OR name LIKE ? OR category LIKE ? OR size LIKE ? OR colour LIKE ? OR brand LIKE ?
-          OR CAST(selling_price AS TEXT) LIKE ?
+        WHERE product_code LIKE ? OR barcode LIKE ? OR name LIKE ? OR category LIKE ?
+          OR size LIKE ? OR colour LIKE ? OR brand LIKE ? OR CAST(selling_price AS TEXT) LIKE ?
         ORDER BY id DESC
       `)
-      .all(q, q, q, q, q, q, q) as Record<string, unknown>[];
+      .all(q, q, q, q, q, q, q, q) as Record<string, unknown>[];
     return rows.map(mapProductRow);
   }
   const rows = db.prepare('SELECT * FROM products ORDER BY id DESC').all() as Record<string, unknown>[];
@@ -43,16 +68,30 @@ export function getProductById(id: number): Product | null {
 }
 
 export function createProduct(
-  input: Omit<Product, 'id' | 'createdAt' | 'updatedAt'>,
+  input: Omit<Product, 'id' | 'createdAt' | 'updatedAt' | 'productCode'> & { productCode?: string },
   actorId: number,
   actorName: string
 ): Product {
   const now = new Date().toISOString();
+  const requestedCode = (input.productCode || '').trim();
+  let productCode = requestedCode || getNextProductCode();
+  if (db.prepare('SELECT id FROM products WHERE product_code = ?').get(productCode)) {
+    productCode = getNextProductCode();
+  }
+
+  const offerRate =
+    input.offerRate !== null && input.offerRate !== undefined && Number(input.offerRate) > 0
+      ? Number(input.offerRate)
+      : null;
+
   const result = db.prepare(`
     INSERT INTO products (
-      barcode, name, category, size, colour, brand, purchase_price, selling_price, available_qty, min_stock_level, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      product_code, barcode, name, category, size, colour, brand,
+      purchase_price, selling_price, offer_rate, gst_rate, gst_inclusive,
+      available_qty, min_stock_level, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
+    productCode,
     input.barcode.trim(),
     input.name.trim(),
     input.category.trim(),
@@ -61,14 +100,24 @@ export function createProduct(
     input.brand.trim(),
     Number(input.purchasePrice),
     Number(input.sellingPrice),
+    offerRate,
+    normalizeGstRate(input.gstRate),
+    input.gstInclusive ? 1 : 0,
     Math.max(0, Math.round(Number(input.availableQty))),
     Math.max(0, Math.round(Number(input.minStockLevel) || 5)),
     now,
     now
   );
 
+  // Ensure category exists in categories table
+  db.prepare(`INSERT OR IGNORE INTO categories (name, description, created_at) VALUES (?, '', ?)`).run(
+    input.category.trim(),
+    now
+  );
+
   const id = Number(result.lastInsertRowid);
   logAudit('PRODUCT_CREATED', 'product', String(id), actorId, actorName, {
+    productCode,
     barcode: input.barcode.trim(),
     name: input.name.trim(),
   });
@@ -77,7 +126,7 @@ export function createProduct(
 
 export function updateProduct(
   id: number,
-  input: Omit<Product, 'id' | 'createdAt' | 'updatedAt'>,
+  input: Omit<Product, 'id' | 'createdAt' | 'updatedAt' | 'productCode'> & { productCode?: string },
   actorId: number,
   actorName: string
 ): Product {
@@ -85,10 +134,16 @@ export function updateProduct(
   if (!existing) throw new Error('Product not found.');
 
   const now = new Date().toISOString();
+  const offerRate =
+    input.offerRate !== null && input.offerRate !== undefined && Number(input.offerRate) > 0
+      ? Number(input.offerRate)
+      : null;
+
   db.prepare(`
     UPDATE products SET
       barcode = ?, name = ?, category = ?, size = ?, colour = ?, brand = ?,
-      purchase_price = ?, selling_price = ?, available_qty = ?, min_stock_level = ?, updated_at = ?
+      purchase_price = ?, selling_price = ?, offer_rate = ?, gst_rate = ?, gst_inclusive = ?,
+      available_qty = ?, min_stock_level = ?, updated_at = ?
     WHERE id = ?
   `).run(
     input.barcode.trim(),
@@ -99,10 +154,18 @@ export function updateProduct(
     input.brand.trim(),
     Number(input.purchasePrice),
     Number(input.sellingPrice),
+    offerRate,
+    normalizeGstRate(input.gstRate),
+    input.gstInclusive ? 1 : 0,
     Math.max(0, Math.round(Number(input.availableQty))),
     Math.max(0, Math.round(Number(input.minStockLevel) || 5)),
     now,
     id
+  );
+
+  db.prepare(`INSERT OR IGNORE INTO categories (name, description, created_at) VALUES (?, '', ?)`).run(
+    input.category.trim(),
+    now
   );
 
   logAudit('PRODUCT_UPDATED', 'product', String(id), actorId, actorName, {

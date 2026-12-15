@@ -6,6 +6,7 @@ import {
   payInvoiceTransaction,
 } from '../../database/index.ts';
 import type { AuthenticatedRequest } from '../middleware/authMiddleware.ts';
+import { verifyPassword } from '../services/authService.ts';
 
 export function getInvoices(_req: Request, res: Response): void {
   res.json({ invoices: listInvoices() });
@@ -17,6 +18,10 @@ export function createInvoice(req: AuthenticatedRequest, res: Response): void {
     res.status(400).json({ error: 'Invoice number, invoice date, and supplier name are required.' });
     return;
   }
+  if (typeof b.salesRepPassword !== 'string' || !b.salesRepPassword) {
+    res.status(400).json({ error: 'Sales representative password is required to authorize this invoice.' });
+    return;
+  }
   try {
     const invoice = createInvoiceTransaction(
       {
@@ -24,14 +29,21 @@ export function createInvoice(req: AuthenticatedRequest, res: Response): void {
         invoiceNumber: String(b.invoiceNumber),
         supplierName: String(b.supplierName),
         supplierPhone: String(b.supplierPhone || ''),
+        enteredTotalValue:
+          b.enteredTotalValue !== undefined && b.enteredTotalValue !== null
+            ? Number(b.enteredTotalValue)
+            : undefined,
         paymentStatus: ['paid', 'pending', 'partial'].includes(b.paymentStatus) ? b.paymentStatus : 'pending',
         paidAmount: Number(b.paidAmount) || 0,
         notes: String(b.notes || ''),
-        updateStock: Boolean(b.updateStock),
+        updateStock: b.updateStock !== false,
+        salesRepKey: typeof b.salesRepKey === 'string' ? b.salesRepKey : null,
+        salesRepId: b.salesRepId !== undefined && b.salesRepId !== null ? Number(b.salesRepId) : null,
+        salesRepPassword: b.salesRepPassword,
         items: Array.isArray(b.items) ? b.items : [],
       },
-      req.authUser!.id,
-      req.authUser!.username
+      req.authUser!.username,
+      verifyPassword
     );
     res.status(201).json({ invoice });
   } catch (err) {

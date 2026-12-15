@@ -10,7 +10,7 @@ import { requireAnyPermission, requireAuth, requirePermission } from '../middlew
 
 const router = Router();
 
-router.get('/', requireAuth, requireAnyPermission(['billing', 'users']), getAuthorizedSalesReps);
+router.get('/', requireAuth, requireAnyPermission(['billing', 'users', 'invoices']), getAuthorizedSalesReps);
 router.get('/manage', requireAuth, requirePermission('users'), getManagedSalesReps);
 router.post('/', requireAuth, requirePermission('users', 'addSalesReps'), addSalesRep);
 router.put('/:id', requireAuth, requirePermission('users', 'editSalesReps'), editSalesRep);

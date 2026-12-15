@@ -7,12 +7,22 @@ export function ensureSchema(db: Database.Database): void {
       shop_name TEXT NOT NULL,
       shop_address TEXT NOT NULL,
       phone TEXT NOT NULL,
+      phone2 TEXT NOT NULL DEFAULT '',
+      instagram_id TEXT NOT NULL DEFAULT '',
+      whatsapp_number TEXT NOT NULL DEFAULT '',
+      website_url TEXT NOT NULL DEFAULT '',
+      logo_data_url TEXT NOT NULL DEFAULT '',
       gstin TEXT NOT NULL,
       currency_symbol TEXT NOT NULL,
       tax_rate REAL NOT NULL DEFAULT 0,
       printer_width TEXT NOT NULL DEFAULT '80mm',
       receipt_footer TEXT NOT NULL,
-      low_stock_threshold INTEGER NOT NULL DEFAULT 5
+      low_stock_threshold INTEGER NOT NULL DEFAULT 5,
+      theme_id TEXT NOT NULL DEFAULT 'navy_retail',
+      printer_config_json TEXT NOT NULL DEFAULT '{}',
+      receipt_config_json TEXT NOT NULL DEFAULT '{}',
+      page_config_json TEXT NOT NULL DEFAULT '{}',
+      shortcuts_json TEXT NOT NULL DEFAULT '[]'
     );
 
     CREATE TABLE IF NOT EXISTS users (
@@ -41,8 +51,26 @@ export function ensureSchema(db: Database.Database): void {
       updated_at TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS customers (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      customer_code TEXT NOT NULL UNIQUE,
+      name TEXT NOT NULL,
+      phone TEXT NOT NULL DEFAULT '',
+      address TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS categories (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+      description TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS products (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
+      product_code TEXT NOT NULL DEFAULT '',
       barcode TEXT NOT NULL UNIQUE,
       name TEXT NOT NULL,
       category TEXT NOT NULL,
@@ -51,6 +79,9 @@ export function ensureSchema(db: Database.Database): void {
       brand TEXT NOT NULL DEFAULT '',
       purchase_price REAL NOT NULL,
       selling_price REAL NOT NULL,
+      offer_rate REAL DEFAULT NULL,
+      gst_rate TEXT NOT NULL DEFAULT '5',
+      gst_inclusive INTEGER NOT NULL DEFAULT 1,
       available_qty INTEGER NOT NULL DEFAULT 0,
       min_stock_level INTEGER NOT NULL DEFAULT 5,
       created_at TEXT NOT NULL,
@@ -60,13 +91,16 @@ export function ensureSchema(db: Database.Database): void {
     CREATE TABLE IF NOT EXISTS invoices (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       invoice_number TEXT NOT NULL UNIQUE,
+      grn_number TEXT NOT NULL DEFAULT '',
       invoice_date TEXT NOT NULL,
       supplier_name TEXT NOT NULL,
       supplier_phone TEXT NOT NULL DEFAULT '',
       total_value REAL NOT NULL,
+      entered_total_value REAL NOT NULL DEFAULT 0,
       paid_amount REAL NOT NULL DEFAULT 0,
       payment_status TEXT NOT NULL CHECK (payment_status IN ('paid', 'pending', 'partial')),
       notes TEXT NOT NULL DEFAULT '',
+      authorized_rep_name TEXT NOT NULL DEFAULT '',
       created_by TEXT NOT NULL,
       created_at TEXT NOT NULL
     );
@@ -79,6 +113,8 @@ export function ensureSchema(db: Database.Database): void {
       product_name TEXT NOT NULL,
       quantity INTEGER NOT NULL,
       unit_cost REAL NOT NULL,
+      selling_rate REAL NOT NULL DEFAULT 0,
+      gst_rate TEXT NOT NULL DEFAULT '0',
       line_total REAL NOT NULL
     );
 
@@ -87,6 +123,7 @@ export function ensureSchema(db: Database.Database): void {
       bill_number TEXT NOT NULL UNIQUE,
       bill_date TEXT NOT NULL,
       bill_timestamp TEXT NOT NULL,
+      customer_id INTEGER REFERENCES customers(id) ON DELETE SET NULL,
       customer_name TEXT NOT NULL,
       customer_phone TEXT NOT NULL DEFAULT '',
       customer_address TEXT NOT NULL DEFAULT '',
@@ -106,6 +143,8 @@ export function ensureSchema(db: Database.Database): void {
       product_id INTEGER REFERENCES products(id) ON DELETE SET NULL,
       barcode TEXT NOT NULL,
       product_name TEXT NOT NULL,
+      category TEXT NOT NULL DEFAULT '',
+      gst_rate TEXT NOT NULL DEFAULT '5',
       size TEXT NOT NULL DEFAULT '',
       colour TEXT NOT NULL DEFAULT '',
       rate REAL NOT NULL,

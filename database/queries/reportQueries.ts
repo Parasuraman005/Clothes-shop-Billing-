@@ -1,9 +1,10 @@
+import { getLocalTodayISO } from '../../shared/dateUtils.ts';
 import type { DashboardSummary, PaymentMode, ReportsData } from '../../shared/types.ts';
 import { db } from '../config/connection.ts';
 import { getSettings } from './settingsQueries.ts';
 
 export function getDashboardSummary(): DashboardSummary {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = getLocalTodayISO();
   const settings = getSettings();
 
   const salesRow = db

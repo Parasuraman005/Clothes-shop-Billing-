@@ -13,6 +13,8 @@ export * from './queries/auditQueries.ts';
 export * from './queries/settingsQueries.ts';
 export * from './queries/userQueries.ts';
 export * from './queries/salesRepQueries.ts';
+export * from './queries/customerQueries.ts';
+export * from './queries/categoryQueries.ts';
 export * from './queries/productQueries.ts';
 export * from './queries/billQueries.ts';
 export * from './queries/invoiceQueries.ts';
