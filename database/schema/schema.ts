@@ -14,11 +14,12 @@ export function ensureSchema(db: Database.Database): void {
       logo_data_url TEXT NOT NULL DEFAULT '',
       gstin TEXT NOT NULL,
       currency_symbol TEXT NOT NULL,
-      tax_rate REAL NOT NULL DEFAULT 0,
-      printer_width TEXT NOT NULL DEFAULT '80mm',
+      tax_rate REAL NOT NULL DEFAULT 0 CHECK (tax_rate >= 0 AND tax_rate <= 50),
+      printer_width TEXT NOT NULL DEFAULT '80mm' CHECK (printer_width IN ('80mm', '58mm')),
       receipt_footer TEXT NOT NULL,
-      low_stock_threshold INTEGER NOT NULL DEFAULT 5,
+      low_stock_threshold INTEGER NOT NULL DEFAULT 5 CHECK (low_stock_threshold >= 1),
       theme_id TEXT NOT NULL DEFAULT 'navy_retail',
+      font_id TEXT NOT NULL DEFAULT 'plus_jakarta_sans',
       printer_config_json TEXT NOT NULL DEFAULT '{}',
       receipt_config_json TEXT NOT NULL DEFAULT '{}',
       page_config_json TEXT NOT NULL DEFAULT '{}',
@@ -35,7 +36,7 @@ export function ensureSchema(db: Database.Database): void {
       email TEXT NOT NULL DEFAULT '',
       sales_rep_name TEXT NOT NULL DEFAULT '',
       sales_password_hash TEXT NOT NULL DEFAULT '',
-      is_active INTEGER NOT NULL DEFAULT 1,
+      is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
       permissions_json TEXT NOT NULL,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
@@ -46,7 +47,7 @@ export function ensureSchema(db: Database.Database): void {
       full_name TEXT NOT NULL,
       rep_name TEXT NOT NULL UNIQUE COLLATE NOCASE,
       password_hash TEXT NOT NULL,
-      is_active INTEGER NOT NULL DEFAULT 1,
+      is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
@@ -77,13 +78,13 @@ export function ensureSchema(db: Database.Database): void {
       size TEXT NOT NULL,
       colour TEXT NOT NULL,
       brand TEXT NOT NULL DEFAULT '',
-      purchase_price REAL NOT NULL,
-      selling_price REAL NOT NULL,
-      offer_rate REAL DEFAULT NULL,
+      purchase_price REAL NOT NULL CHECK (purchase_price >= 0),
+      selling_price REAL NOT NULL CHECK (selling_price >= 0),
+      offer_rate REAL DEFAULT NULL CHECK (offer_rate IS NULL OR offer_rate >= 0),
       gst_rate TEXT NOT NULL DEFAULT '5',
-      gst_inclusive INTEGER NOT NULL DEFAULT 1,
-      available_qty INTEGER NOT NULL DEFAULT 0,
-      min_stock_level INTEGER NOT NULL DEFAULT 5,
+      gst_inclusive INTEGER NOT NULL DEFAULT 1 CHECK (gst_inclusive IN (0, 1)),
+      available_qty INTEGER NOT NULL DEFAULT 0 CHECK (available_qty >= 0),
+      min_stock_level INTEGER NOT NULL DEFAULT 5 CHECK (min_stock_level >= 0),
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
@@ -95,12 +96,13 @@ export function ensureSchema(db: Database.Database): void {
       invoice_date TEXT NOT NULL,
       supplier_name TEXT NOT NULL,
       supplier_phone TEXT NOT NULL DEFAULT '',
-      total_value REAL NOT NULL,
-      entered_total_value REAL NOT NULL DEFAULT 0,
-      paid_amount REAL NOT NULL DEFAULT 0,
+      total_value REAL NOT NULL CHECK (total_value >= 0),
+      entered_total_value REAL NOT NULL DEFAULT 0 CHECK (entered_total_value >= 0),
+      paid_amount REAL NOT NULL DEFAULT 0 CHECK (paid_amount >= 0),
       payment_status TEXT NOT NULL CHECK (payment_status IN ('paid', 'pending', 'partial')),
       notes TEXT NOT NULL DEFAULT '',
       authorized_rep_name TEXT NOT NULL DEFAULT '',
+      idempotency_key TEXT DEFAULT NULL,
       created_by TEXT NOT NULL,
       created_at TEXT NOT NULL
     );
@@ -111,11 +113,11 @@ export function ensureSchema(db: Database.Database): void {
       product_id INTEGER REFERENCES products(id) ON DELETE SET NULL,
       barcode TEXT NOT NULL,
       product_name TEXT NOT NULL,
-      quantity INTEGER NOT NULL,
-      unit_cost REAL NOT NULL,
-      selling_rate REAL NOT NULL DEFAULT 0,
+      quantity INTEGER NOT NULL CHECK (quantity > 0),
+      unit_cost REAL NOT NULL CHECK (unit_cost >= 0),
+      selling_rate REAL NOT NULL DEFAULT 0 CHECK (selling_rate >= 0),
       gst_rate TEXT NOT NULL DEFAULT '0',
-      line_total REAL NOT NULL
+      line_total REAL NOT NULL CHECK (line_total >= 0)
     );
 
     CREATE TABLE IF NOT EXISTS bills (
@@ -127,13 +129,14 @@ export function ensureSchema(db: Database.Database): void {
       customer_name TEXT NOT NULL,
       customer_phone TEXT NOT NULL DEFAULT '',
       customer_address TEXT NOT NULL DEFAULT '',
-      subtotal REAL NOT NULL,
-      tax_amount REAL NOT NULL DEFAULT 0,
-      discount_amount REAL NOT NULL DEFAULT 0,
-      total_amount REAL NOT NULL,
+      subtotal REAL NOT NULL CHECK (subtotal >= 0),
+      tax_amount REAL NOT NULL DEFAULT 0 CHECK (tax_amount >= 0),
+      discount_amount REAL NOT NULL DEFAULT 0 CHECK (discount_amount >= 0),
+      total_amount REAL NOT NULL CHECK (total_amount >= 0),
       payment_mode TEXT NOT NULL CHECK (payment_mode IN ('Cash', 'UPI', 'Card')),
       sales_rep_id INTEGER NOT NULL,
       sales_rep_name TEXT NOT NULL,
+      idempotency_key TEXT DEFAULT NULL,
       created_by TEXT NOT NULL
     );
 
@@ -147,9 +150,9 @@ export function ensureSchema(db: Database.Database): void {
       gst_rate TEXT NOT NULL DEFAULT '5',
       size TEXT NOT NULL DEFAULT '',
       colour TEXT NOT NULL DEFAULT '',
-      rate REAL NOT NULL,
-      quantity INTEGER NOT NULL,
-      amount REAL NOT NULL
+      rate REAL NOT NULL CHECK (rate >= 0),
+      quantity INTEGER NOT NULL CHECK (quantity > 0),
+      amount REAL NOT NULL CHECK (amount >= 0)
     );
 
     CREATE TABLE IF NOT EXISTS audit_logs (
@@ -161,6 +164,18 @@ export function ensureSchema(db: Database.Database): void {
       actor_name TEXT NOT NULL,
       details_json TEXT NOT NULL,
       created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS temp_api_keys (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      key_hash TEXT NOT NULL UNIQUE,
+      user_id INTEGER NOT NULL,
+      username TEXT NOT NULL,
+      role TEXT NOT NULL CHECK (role IN ('admin', 'manager', 'sales_rep')),
+      expires_at TEXT NOT NULL,
+      revoked INTEGER NOT NULL DEFAULT 0 CHECK (revoked IN (0, 1)),
+      created_at TEXT NOT NULL,
+      last_used_at TEXT DEFAULT NULL
     );
   `);
 }

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -14,7 +14,8 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { apiService } from '../lib/api.ts';
+import { GST_RATE_OPTIONS, getGstPercent } from '../../../shared/settingsDefaults.ts';
+import { apiService, generateIdempotencyKey } from '../lib/api.ts';
 import { formatCurrency, formatDateDDMMYYYY, getTodayISO } from '../lib/format.ts';
 import type {
   GstRateOption,
@@ -45,26 +46,10 @@ interface DraftInvoiceLine {
   gstRate: GstRateOption;
 }
 
-const GST_OPTIONS: Array<{ value: GstRateOption; label: string }> = [
-  { value: '0', label: '0%' },
-  { value: '5', label: '5%' },
-  { value: '6', label: '6%' },
-  { value: '12', label: '12%' },
-  { value: '18', label: '18%' },
-  { value: '24', label: '24%' },
-  { value: 'Exempted', label: 'Exempted' },
-];
-
-function gstPercent(gstRate: GstRateOption): number {
-  if (gstRate === 'Exempted') return 0;
-  const n = Number(gstRate);
-  return Number.isFinite(n) && n >= 0 ? n : 0;
-}
-
 function calcLineTotal(line: DraftInvoiceLine): number {
   const qty = Math.max(0, Number(line.quantity) || 0);
   const cost = Math.max(0, Number(line.unitCost) || 0);
-  const pct = gstPercent(line.gstRate);
+  const pct = getGstPercent(line.gstRate);
   return Number((qty * cost * (1 + pct / 100)).toFixed(2));
 }
 
@@ -103,6 +88,7 @@ export function InvoiceFormPage({
   const [showRepPassword, setShowRepPassword] = useState(false);
   const [authError, setAuthError] = useState('');
   const [saving, setSaving] = useState(false);
+  const invoiceIdempotencyKeyRef = useRef<string | null>(null);
 
   // Section D2: GRN Confirmation Modal
   const [createdInvoice, setCreatedInvoice] = useState<SupplierInvoice | null>(null);
@@ -256,6 +242,7 @@ export function InvoiceFormPage({
     setAuthError('');
     setRepPassword('');
     setShowRepPassword(false);
+    invoiceIdempotencyKeyRef.current = generateIdempotencyKey('inv');
     setAuthModalOpen(true);
   }
 
@@ -273,28 +260,33 @@ export function InvoiceFormPage({
 
     setSaving(true);
     try {
-      const res = await apiService.invoices.create(token, {
-        invoiceDate,
-        invoiceNumber: invoiceNumber.trim(),
-        supplierName: supplierName.trim(),
-        supplierPhone: supplierPhone.trim(),
-        enteredTotalValue: summary.enteredVal,
-        paymentStatus: billType,
-        paidAmount: billType === 'paid' ? summary.calculatedValue : 0,
-        notes: notes.trim(),
-        updateStock,
-        salesRepKey: repIdInput.trim(),
-        salesRepPassword: repPassword,
-        items: lines.map((l) => ({
-          productId: l.productId,
-          barcode: l.barcode.trim(),
-          productName: l.productName.trim(),
-          quantity: Math.max(1, Math.round(Number(l.quantity) || 1)),
-          unitCost: Math.max(0, Number(l.unitCost) || 0),
-          sellingRate: Math.max(0, Number(l.sellingRate) || 0),
-          gstRate: l.gstRate,
-        })),
-      });
+      const res = await apiService.invoices.create(
+        token,
+        {
+          invoiceDate,
+          invoiceNumber: invoiceNumber.trim(),
+          supplierName: supplierName.trim(),
+          supplierPhone: supplierPhone.trim(),
+          enteredTotalValue: summary.enteredVal,
+          paymentStatus: billType,
+          paidAmount: billType === 'paid' ? summary.calculatedValue : 0,
+          notes: notes.trim(),
+          updateStock,
+          salesRepKey: repIdInput.trim(),
+          salesRepPassword: repPassword,
+          items: lines.map((l) => ({
+            productId: l.productId,
+            barcode: l.barcode.trim(),
+            productName: l.productName.trim(),
+            quantity: Math.max(1, Math.round(Number(l.quantity) || 1)),
+            unitCost: Math.max(0, Number(l.unitCost) || 0),
+            sellingRate: Math.max(0, Number(l.sellingRate) || 0),
+            gstRate: l.gstRate,
+          })),
+        },
+        invoiceIdempotencyKeyRef.current || undefined
+      );
+      invoiceIdempotencyKeyRef.current = null;
       setAuthModalOpen(false);
       setCreatedInvoice(res.invoice);
       setGrnCopied(false);
@@ -648,7 +640,7 @@ export function InvoiceFormPage({
                             }
                             className="w-full rounded-md border border-[#DCE3EC] bg-white px-2 py-1 text-xs text-[#263445] focus:border-[#2878B5] focus:outline-none"
                           >
-                            {GST_OPTIONS.map((opt) => (
+                            {GST_RATE_OPTIONS.map((opt) => (
                               <option key={opt.value} value={opt.value}>
                                 {opt.label}
                               </option>

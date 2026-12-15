@@ -7,9 +7,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { DEFAULT_STORE_SETTINGS } from '../../shared/settingsDefaults.ts';
 import { apiService } from './lib/api.ts';
 import { getTodayISO, shiftLocalDaysISO } from './lib/format.ts';
+import { PrintQueueProvider } from './lib/printQueue.tsx';
 import { matchesShortcut } from './lib/shortcuts.ts';
-import { applyThemeToDocument } from './lib/themes.ts';
-import type { AuthUser, DashboardSummary, ModuleKey, StoreSettings, ThemeId } from './types.ts';
+import { applyFontToDocument, applyThemeToDocument } from './lib/themes.ts';
+import type { AuthUser, DashboardSummary, FontId, ModuleKey, StoreSettings, ThemeId } from './types.ts';
 import { AppShell } from './components/AppShell.tsx';
 import { LoginPage } from './pages/LoginPage.tsx';
 import { DashboardPage } from './pages/DashboardPage.tsx';
@@ -66,10 +67,12 @@ export default function App() {
     shopName: string;
     logoDataUrl: string;
     themeId: ThemeId | string;
+    fontId: FontId | string;
   }>({
     shopName: DEFAULT_STORE_SETTINGS.shopName,
     logoDataUrl: '',
     themeId: DEFAULT_STORE_SETTINGS.themeId,
+    fontId: DEFAULT_STORE_SETTINGS.fontId,
   });
 
   // Session held strictly in React state memory (never localStorage/sessionStorage)
@@ -126,14 +129,18 @@ export default function App() {
         const status = await apiService.auth.status();
         setNeedsAdminSetup(status.needsAdminSetup);
         const nextTheme = status.themeId || DEFAULT_STORE_SETTINGS.themeId;
+        const nextFont = (status.fontId as FontId) || DEFAULT_STORE_SETTINGS.fontId;
         setLoginBrand({
           shopName: status.shopName || DEFAULT_STORE_SETTINGS.shopName,
           logoDataUrl: status.logoDataUrl || '',
           themeId: nextTheme,
+          fontId: nextFont,
         });
         applyThemeToDocument(nextTheme);
+        applyFontToDocument(nextFont);
       } catch {
         applyThemeToDocument(DEFAULT_STORE_SETTINGS.themeId);
+        applyFontToDocument(DEFAULT_STORE_SETTINGS.fontId);
       } finally {
         setBooting(false);
       }
@@ -143,7 +150,8 @@ export default function App() {
 
   useEffect(() => {
     applyThemeToDocument(token ? settings.themeId : loginBrand.themeId);
-  }, [token, settings.themeId, loginBrand.themeId]);
+    applyFontToDocument(token ? settings.fontId : loginBrand.fontId);
+  }, [token, settings.themeId, settings.fontId, loginBrand.themeId, loginBrand.fontId]);
 
   const refreshDashboardAndSettings = useCallback(
     async (authToken: string, authUserOverride?: AuthUser | null) => {
@@ -155,6 +163,7 @@ export default function App() {
           shopName: data.settings.shopName,
           logoDataUrl: data.settings.logoDataUrl,
           themeId: data.settings.themeId,
+          fontId: data.settings.fontId,
         });
 
         if (pendingLandingRef.current) {
@@ -188,12 +197,16 @@ export default function App() {
   }
 
   function handleLogout() {
+    if (token) {
+      void apiService.auth.logout(token).catch(() => {});
+    }
     pendingLandingRef.current = false;
     const liveToday = getTodayISO();
     setLoginBrand({
       shopName: settings.shopName,
       logoDataUrl: settings.logoDataUrl,
       themeId: settings.themeId,
+      fontId: settings.fontId,
     });
     setToken(null);
     setUser(null);
@@ -367,19 +380,20 @@ export default function App() {
   const anyPageAllowed = MODULE_ORDER.some((m) => userHasModuleAccess(user, m));
 
   return (
-    <AppShell
-      user={user}
-      settings={settings}
-      activeModule={effectiveModule}
-      selectedDate={selectedDate}
-      onNavigate={(mod) => {
-        if (userHasModuleAccess(user, mod)) {
-          setActiveModule(mod);
-        }
-      }}
-      onOpenSalesForDate={openSalesForDate}
-      onLogout={handleLogout}
-    >
+    <PrintQueueProvider token={token} settings={settings}>
+      <AppShell
+        user={user}
+        settings={settings}
+        activeModule={effectiveModule}
+        selectedDate={selectedDate}
+        onNavigate={(mod) => {
+          if (userHasModuleAccess(user, mod)) {
+            setActiveModule(mod);
+          }
+        }}
+        onOpenSalesForDate={openSalesForDate}
+        onLogout={handleLogout}
+      >
       {!anyPageAllowed ? (
         <div className="h-full flex items-center justify-center bg-white rounded-xl border border-[#DCE3EC] p-6 text-center">
           <div>
@@ -503,13 +517,16 @@ export default function App() {
                   shopName: updated.shopName,
                   logoDataUrl: updated.logoDataUrl,
                   themeId: updated.themeId,
+                  fontId: updated.fontId,
                 });
                 applyThemeToDocument(updated.themeId);
+                applyFontToDocument(updated.fontId);
               }}
             />
           )}
         </>
       )}
-    </AppShell>
+      </AppShell>
+    </PrintQueueProvider>
   );
 }

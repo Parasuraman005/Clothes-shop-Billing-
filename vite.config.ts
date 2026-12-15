@@ -4,6 +4,25 @@ import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
 
+const DEFAULT_SEO_ORIGIN = 'https://ais-pre-xxgwokf7gk3qtbh2vemzrh-13777060248.asia-east1.run.app';
+
+function resolveProductionSeoOrigin(): string | null {
+  const netlifyProdUrl =
+    process.env.NETLIFY === 'true' && process.env.CONTEXT === 'production'
+      ? process.env.URL
+      : '';
+  const candidate = (process.env.SITE_URL || netlifyProdUrl || '').trim();
+  if (!candidate || candidate === 'MY_APP_URL') {
+    return null;
+  }
+  try {
+    const parsed = new URL(candidate);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.origin : null;
+  } catch {
+    return null;
+  }
+}
+
 export default defineConfig(() => {
   return {
     root: path.resolve(__dirname, 'frontend'),
@@ -30,6 +49,31 @@ export default defineConfig(() => {
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
+          }
+        },
+      },
+      {
+        name: 'sync-seo-site-url',
+        apply: 'build',
+        closeBundle(error?: Error): void {
+          if (error) {
+            return;
+          }
+          const targetOrigin = resolveProductionSeoOrigin();
+          if (!targetOrigin || targetOrigin === DEFAULT_SEO_ORIGIN) {
+            return;
+          }
+          const distDir = path.resolve(__dirname, 'dist');
+          for (const filename of ['robots.txt', 'sitemap.xml']) {
+            const filePath = path.join(distDir, filename);
+            if (fs.existsSync(filePath)) {
+              const content = fs.readFileSync(filePath, 'utf8');
+              fs.writeFileSync(
+                filePath,
+                content.replaceAll(DEFAULT_SEO_ORIGIN, targetOrigin),
+                'utf8'
+              );
+            }
           }
         },
       },

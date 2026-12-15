@@ -100,12 +100,47 @@ export type ThemeId =
   | 'emerald_atelier'
   | 'charcoal_noir'
   | 'royal_indigo'
-  | 'terracotta_boutique';
+  | 'terracotta_boutique'
+  | 'slate_titanium'
+  | 'crimson_luxury'
+  | 'nordic_frost'
+  | 'olive_heritage'
+  | 'violet_aurora'
+  | 'sable_bronze'
+  | 'monochrome_pro';
+
+export type FontId =
+  | 'plus_jakarta_sans'
+  | 'inter'
+  | 'dm_sans'
+  | 'outfit'
+  | 'manrope'
+  | 'public_sans'
+  | 'urbanist'
+  | 'bricolage_grotesque'
+  | 'archivo'
+  | 'cabin'
+  | 'albert_sans'
+  | 'space_grotesk';
 
 export type PrinterConnectionType =
   | 'USB / Wired'
   | 'Network / Wireless'
+  | 'Bluetooth'
   | 'System Print Dialog';
+
+export type PrinterHardwareStatus =
+  | 'Connected'
+  | 'Disconnected'
+  | 'Offline'
+  | 'Busy'
+  | 'Printing'
+  | 'Error'
+  | 'Ready';
+
+export type PrinterDensity = 'light' | 'normal' | 'dark';
+export type PrinterMarginPreset = 'compact' | 'normal' | 'wide';
+export type LabelCommandProtocol = 'System Sheet' | 'TSPL' | 'ZPL' | 'ESC/POS';
 
 export type LabelTemplateType =
   | '50x25mm Thermal Tag'
@@ -113,10 +148,38 @@ export type LabelTemplateType =
   | '40x30mm Hang Tag'
   | 'A4 24-Up Sheet';
 
+export interface PrinterCapabilities {
+  escPos: boolean;
+  tspl: boolean;
+  zpl: boolean;
+  autoCut: boolean;
+  barcodeNative: boolean;
+  paperWidths: Array<'58mm' | '80mm' | 'Label' | 'A4'>;
+}
+
+export interface HardwarePrinterDevice {
+  id: string;
+  name: string;
+  model: string;
+  connectionType: PrinterConnectionType;
+  transport: 'cups' | 'windows_spooler' | 'tcp_9100' | 'usb_dev' | 'webusb' | 'webserial' | 'webbluetooth' | 'browser_dialog';
+  status: PrinterHardwareStatus;
+  details: string;
+  addressOrPort?: string;
+  host?: string;
+  port?: number;
+  queueName?: string;
+  isSystemDefault?: boolean;
+  latencyMs?: number;
+  lastCheckedAt: string;
+  capabilities: PrinterCapabilities;
+}
+
 export interface PrinterDeviceConfig {
   deviceId: string;
   printerName: string;
   connectionType: PrinterConnectionType;
+  addressOrPort?: string;
   isDefault: boolean;
 }
 
@@ -125,6 +188,10 @@ export interface BillingPrinterConfig extends PrinterDeviceConfig {
   autoPrintOnCheckout: boolean;
   copies: number;
   silentMode: boolean;
+  autoCut?: boolean;
+  escPosEnabled?: boolean;
+  printDensity?: PrinterDensity;
+  marginPreset?: PrinterMarginPreset;
 }
 
 export interface LabelPrinterConfig extends PrinterDeviceConfig {
@@ -132,18 +199,47 @@ export interface LabelPrinterConfig extends PrinterDeviceConfig {
   showShopNameOnLabel: boolean;
   showPriceOnLabel: boolean;
   copiesPerLabel: number;
+  barcodeFormat?: LabelCommandProtocol;
+  printDensity?: PrinterDensity;
+  marginPreset?: PrinterMarginPreset;
+}
+
+export interface SavedPrinterEntry {
+  id: string;
+  name: string;
+  model?: string;
+  connectionType: PrinterConnectionType;
+  role: 'billing' | 'label' | 'both';
+  addressOrPort?: string;
+  host?: string;
+  port?: number;
+  queueName?: string;
 }
 
 export interface PrinterConfig {
   billingPrinter: BillingPrinterConfig;
   labelPrinter: LabelPrinterConfig;
-  savedPrinters: Array<{
-    id: string;
-    name: string;
-    connectionType: PrinterConnectionType;
-    role: 'billing' | 'label' | 'both';
-    addressOrPort?: string;
-  }>;
+  savedPrinters: SavedPrinterEntry[];
+}
+
+export type PrintJobKind = 'receipt' | 'label' | 'test_billing' | 'test_label';
+export type PrintJobStatus = 'queued' | 'printing' | 'completed' | 'failed';
+
+export interface PrintQueueJob {
+  id: string;
+  dedupeKey: string;
+  kind: PrintJobKind;
+  title: string;
+  printerId: string;
+  printerName: string;
+  connectionType: PrinterConnectionType;
+  copies: number;
+  status: PrintJobStatus;
+  attempts: number;
+  createdAt: string;
+  completedAt?: string;
+  errorMessage?: string;
+  transportUsed?: string;
 }
 
 export interface ReceiptTableColumnsConfig {
@@ -196,6 +292,12 @@ export type ShortcutActionId =
   | 'nav_settings'
   | 'billing_focus_search'
   | 'billing_process_payment'
+  | 'billing_quick_cash'
+  | 'billing_quick_upi'
+  | 'billing_toggle_scanner'
+  | 'billing_select_customer'
+  | 'billing_apply_discount'
+  | 'billing_hold_cart'
   | 'billing_clear_cart'
   | 'billing_tab_1'
   | 'billing_tab_2'
@@ -203,7 +305,10 @@ export type ShortcutActionId =
   | 'billing_tab_4'
   | 'billing_tab_5'
   | 'billing_next_tab'
-  | 'inventory_add_product';
+  | 'inventory_add_product'
+  | 'inventory_scan_barcode'
+  | 'sales_print_last'
+  | 'reports_export_csv';
 
 export interface ShortcutBinding {
   id: ShortcutActionId;
@@ -229,6 +334,7 @@ export interface StoreSettings {
   receiptFooter: string;
   lowStockThreshold: number;
   themeId: ThemeId;
+  fontId: FontId;
   printerConfig: PrinterConfig;
   receiptConfig: ReceiptConfig;
   pageConfig: PageConfig;

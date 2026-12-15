@@ -2,12 +2,14 @@ import type { Request, Response } from 'express';
 import {
   createSalesRepresentative,
   deleteSalesRepresentative,
+  getSalesRepresentativeById,
   listAuthorizedSalesReps,
   listSalesRepresentatives,
   updateSalesRepresentative,
 } from '../../database/index.ts';
 import type { AuthenticatedRequest } from '../middleware/authMiddleware.ts';
 import { hashPassword } from '../services/authService.ts';
+import { parsePositiveIntId } from '../utils/httpError.ts';
 
 export function getAuthorizedSalesReps(_req: Request, res: Response): void {
   res.json({ salesReps: listAuthorizedSalesReps() });
@@ -15,6 +17,16 @@ export function getAuthorizedSalesReps(_req: Request, res: Response): void {
 
 export function getManagedSalesReps(_req: Request, res: Response): void {
   res.json({ salesReps: listSalesRepresentatives() });
+}
+
+export function getSalesRep(req: Request, res: Response): void {
+  const id = parsePositiveIntId(req.params.id, 'sales representative');
+  const salesRep = getSalesRepresentativeById(id);
+  if (!salesRep) {
+    res.status(404).json({ error: 'Sales representative not found.' });
+    return;
+  }
+  res.json({ salesRep });
 }
 
 export function addSalesRep(req: AuthenticatedRequest, res: Response): void {
@@ -56,12 +68,8 @@ export function addSalesRep(req: AuthenticatedRequest, res: Response): void {
 }
 
 export function editSalesRep(req: AuthenticatedRequest, res: Response): void {
-  const id = Number(req.params.id);
+  const id = parsePositiveIntId(req.params.id, 'sales representative');
   const b = req.body ?? {};
-  if (!Number.isInteger(id) || id <= 0) {
-    res.status(400).json({ error: 'Invalid sales representative ID.' });
-    return;
-  }
   if (typeof b.fullName !== 'string' || !b.fullName.trim() || typeof b.repName !== 'string' || !b.repName.trim()) {
     res.status(400).json({ error: 'Full name and sales representative name are required.' });
     return;
@@ -90,16 +98,13 @@ export function editSalesRep(req: AuthenticatedRequest, res: Response): void {
         : err instanceof Error
           ? err.message
           : 'Failed to update sales representative.';
-    res.status(400).json({ error: msg });
+    const status = err instanceof Error && err.message.includes('not found') ? 404 : 400;
+    res.status(status).json({ error: msg });
   }
 }
 
 export function removeSalesRep(req: AuthenticatedRequest, res: Response): void {
-  const id = Number(req.params.id);
-  if (!Number.isInteger(id) || id <= 0) {
-    res.status(400).json({ error: 'Invalid sales representative ID.' });
-    return;
-  }
+  const id = parsePositiveIntId(req.params.id, 'sales representative');
   try {
     deleteSalesRepresentative(id, req.authUser!.id, req.authUser!.username);
     res.json({ ok: true });

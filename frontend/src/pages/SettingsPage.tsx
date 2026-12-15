@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
+  Activity,
   AlertTriangle,
   ArrowDown,
   ArrowUp,
+  Bluetooth,
   Check,
   CheckCircle2,
   Eye,
@@ -10,6 +12,7 @@ import {
   LayoutTemplate,
   Palette,
   Plus,
+  Power,
   Printer,
   Receipt,
   RefreshCw,
@@ -18,9 +21,11 @@ import {
   Sparkles,
   Store,
   Trash2,
+  Type,
   Upload,
   Usb,
   Wifi,
+  XCircle,
 } from 'lucide-react';
 import {
   DEFAULT_DASHBOARD_CARDS,
@@ -30,20 +35,33 @@ import { apiService } from '../lib/api.ts';
 import { getTodayISO } from '../lib/format.ts';
 import { hasPermission } from '../lib/permissions.ts';
 import {
-  detectConnectedPrinters,
+  pairBluetoothPrinterDevice,
   pairSerialPrinterDevice,
   pairUsbPrinterDevice,
-  type DetectedPrinterDevice,
 } from '../lib/printers.ts';
+import { usePrintQueue } from '../lib/printQueue.tsx';
 import { eventToShortcutCombo } from '../lib/shortcuts.ts';
-import { applyThemeToDocument, THEME_PRESETS } from '../lib/themes.ts';
+import {
+  applyFontToDocument,
+  applyThemeToDocument,
+  FONT_PRESETS,
+  getFontPreset,
+  getThemePreset,
+  THEME_PRESETS,
+} from '../lib/themes.ts';
 import type {
   AuthUser,
   Bill,
+  HardwarePrinterDevice,
+  LabelCommandProtocol,
   LabelTemplateType,
   ModuleKey,
   PrinterConnectionType,
+  PrinterDensity,
+  PrinterHardwareStatus,
+  PrinterMarginPreset,
   ReceiptTableColumnsConfig,
+  SavedPrinterEntry,
   StoreSettings,
 } from '../types.ts';
 import { ReceiptDocument } from '../components/ThermalReceipt.tsx';
@@ -72,7 +90,7 @@ const SECTION_NAV: Array<{
 }> = [
   { id: 'profile', number: '1', label: 'Profile Settings', description: 'Logo, store info & contacts', icon: Store },
   { id: 'printer', number: '2', label: 'Printer Settings', description: 'Billing & label printers', icon: Printer },
-  { id: 'themes', number: '3', label: 'Themes', description: 'Global store appearance', icon: Palette },
+  { id: 'themes', number: '3', label: 'Themes & Appearance', description: 'Global themes & typography', icon: Palette },
   { id: 'receipt', number: '4', label: 'Receipt Settings', description: 'Layout, columns & preview', icon: Receipt },
   { id: 'pages', number: '5', label: 'Page Settings', description: 'Navbar, landing & dashboard', icon: LayoutTemplate },
   { id: 'shortcuts', number: '6', label: 'Shortcut Settings', description: 'Global keyboard hotkeys', icon: Keyboard },
@@ -152,18 +170,40 @@ export function SettingsPage({ token, user, settings, onSettingsUpdated }: Setti
   const [error, setError] = useState('');
   const [savedMessage, setSavedMessage] = useState('');
 
+  const {
+    devices: detectedPrinters,
+    scanning: scanningPrinters,
+    spoolerAvailable,
+    platform,
+    autoMonitor,
+    setAutoMonitor,
+    jobs: printJobs,
+    refreshPrinters,
+    testPrinter,
+    disconnectPrinter,
+    enqueueTestPrint,
+    retryJob,
+    dismissJob,
+    clearCompletedJobs,
+  } = usePrintQueue();
+
   // Printer detection & test print state
-  const [detectedPrinters, setDetectedPrinters] = useState<DetectedPrinterDevice[]>([]);
-  const [scanningPrinters, setScanningPrinters] = useState(false);
   const [printerNotice, setPrinterNotice] = useState('');
   const [newPrinterName, setNewPrinterName] = useState('');
   const [newPrinterConn, setNewPrinterConn] = useState<PrinterConnectionType>('Network / Wireless');
   const [newPrinterAddr, setNewPrinterAddr] = useState('');
   const [newPrinterRole, setNewPrinterRole] = useState<'billing' | 'label' | 'both'>('both');
   const [testPrintMode, setTestPrintMode] = useState<'billing' | 'label' | null>(null);
+  const [testingDeviceId, setTestingDeviceId] = useState<string | null>(null);
 
   // Shortcut capture state
   const [capturingId, setCapturingId] = useState<string | null>(null);
+
+  // Themes & Appearance state
+  const [appearanceSubTab, setAppearanceSubTab] = useState<'themes' | 'typography' | 'preview'>('themes');
+  const [themeCategoryFilter, setThemeCategoryFilter] = useState<string>('All');
+  const [fontCategoryFilter, setFontCategoryFilter] = useState<string>('All');
+  const [customFontSample, setCustomFontSample] = useState<string>('');
 
   const canModify = hasPermission(user, 'modifySettings');
 
@@ -171,29 +211,25 @@ export function SettingsPage({ token, user, settings, onSettingsUpdated }: Setti
     setForm(settings);
   }, [settings]);
 
-  // Live theme preview when user switches theme in Themes tab; revert on unmount if unsaved
+  // Live theme & font preview when user switches theme or typography; revert on unmount if unsaved
   useEffect(() => {
     applyThemeToDocument(form.themeId);
+    applyFontToDocument(form.fontId);
     return () => {
       applyThemeToDocument(settings.themeId);
+      applyFontToDocument(settings.fontId);
     };
-  }, [form.themeId, settings.themeId]);
+  }, [form.themeId, form.fontId, settings.themeId, settings.fontId]);
 
-  async function scanPrinters() {
-    setScanningPrinters(true);
+  async function scanPrinters(settingsOverride?: StoreSettings) {
     setPrinterNotice('');
-    try {
-      const res = await detectConnectedPrinters(form.printerConfig.savedPrinters);
-      setDetectedPrinters(res.devices);
-      setPrinterNotice(`Detected ${res.devices.length} available printer option(s).`);
-    } finally {
-      setScanningPrinters(false);
-    }
+    const list = await refreshPrinters(settingsOverride ?? form);
+    setPrinterNotice(`Detected ${list.length} printer endpoint(s) across OS spooler, LAN & browser hardware.`);
   }
 
   useEffect(() => {
     if (activeSection === 'printer') {
-      scanPrinters();
+      void scanPrinters();
     }
   }, [activeSection]);
 
@@ -269,29 +305,56 @@ export function SettingsPage({ token, user, settings, onSettingsUpdated }: Setti
     e.target.value = '';
   }
 
+  function statusBadgeClass(status: PrinterHardwareStatus): string {
+    switch (status) {
+      case 'Connected':
+      case 'Ready':
+        return 'bg-emerald-50 text-emerald-700 border-emerald-200';
+      case 'Printing':
+      case 'Busy':
+        return 'bg-sky-50 text-[#2878B5] border-[#C7DFF2]';
+      case 'Error':
+        return 'bg-red-50 text-red-700 border-red-200';
+      case 'Offline':
+      case 'Disconnected':
+      default:
+        return 'bg-slate-100 text-slate-600 border-slate-200';
+    }
+  }
+
+  async function addPairedDeviceToSettings(dev: HardwarePrinterDevice, label: string) {
+    const entry: SavedPrinterEntry = {
+      id: dev.id,
+      name: dev.name,
+      model: dev.model,
+      connectionType: dev.connectionType,
+      role: 'both',
+      addressOrPort: dev.addressOrPort || dev.details,
+      host: dev.host,
+      port: dev.port,
+      queueName: dev.queueName,
+    };
+    const nextForm: StoreSettings = {
+      ...form,
+      printerConfig: {
+        ...form.printerConfig,
+        savedPrinters: [
+          ...form.printerConfig.savedPrinters.filter((p) => p.id !== dev.id),
+          entry,
+        ],
+      },
+    };
+    setForm(nextForm);
+    await refreshPrinters(nextForm);
+    setPrinterNotice(`${label}: ${dev.name}. Click Update Printer Settings to save.`);
+  }
+
   async function handlePairUsb() {
     setPrinterNotice('');
     setError('');
     try {
       const dev = await pairUsbPrinterDevice();
-      setForm((prev) => ({
-        ...prev,
-        printerConfig: {
-          ...prev.printerConfig,
-          savedPrinters: [
-            ...prev.printerConfig.savedPrinters.filter((p) => p.id !== dev.id),
-            {
-              id: dev.id,
-              name: dev.name,
-              connectionType: dev.connectionType,
-              role: 'both',
-              addressOrPort: dev.details,
-            },
-          ],
-        },
-      }));
-      setDetectedPrinters((prev) => [...prev.filter((d) => d.id !== dev.id), dev]);
-      setPrinterNotice(`Paired USB printer: ${dev.name}`);
+      await addPairedDeviceToSettings(dev, 'Paired USB printer');
     } catch (err) {
       setPrinterNotice(err instanceof Error ? err.message : 'USB pairing cancelled.');
     }
@@ -302,67 +365,112 @@ export function SettingsPage({ token, user, settings, onSettingsUpdated }: Setti
     setError('');
     try {
       const dev = await pairSerialPrinterDevice();
-      setForm((prev) => ({
-        ...prev,
-        printerConfig: {
-          ...prev.printerConfig,
-          savedPrinters: [
-            ...prev.printerConfig.savedPrinters.filter((p) => p.id !== dev.id),
-            {
-              id: dev.id,
-              name: dev.name,
-              connectionType: dev.connectionType,
-              role: 'both',
-              addressOrPort: dev.details,
-            },
-          ],
-        },
-      }));
-      setDetectedPrinters((prev) => [...prev.filter((d) => d.id !== dev.id), dev]);
-      setPrinterNotice(`Paired Serial printer: ${dev.name}`);
+      await addPairedDeviceToSettings(dev, 'Paired Serial printer');
     } catch (err) {
       setPrinterNotice(err instanceof Error ? err.message : 'Serial pairing cancelled.');
     }
   }
 
-  function handleAddManualPrinter(e: FormEvent) {
-    e.preventDefault();
-    if (!newPrinterName.trim()) return;
-    const id = `custom-${Date.now()}`;
-    const created: DetectedPrinterDevice = {
-      id,
-      name: newPrinterName.trim(),
-      connectionType: newPrinterConn,
-      status: 'Saved',
-      details: newPrinterAddr.trim() || newPrinterConn,
-    };
-    setForm((prev) => ({
-      ...prev,
-      printerConfig: {
-        ...prev.printerConfig,
-        savedPrinters: [
-          ...prev.printerConfig.savedPrinters,
-          {
-            id,
-            name: created.name,
-            connectionType: newPrinterConn,
-            role: newPrinterRole,
-            addressOrPort: newPrinterAddr.trim(),
-          },
-        ],
-      },
-    }));
-    setDetectedPrinters((prev) => [...prev, created]);
-    setNewPrinterName('');
-    setNewPrinterAddr('');
-    setPrinterNotice(`Added printer "${created.name}". Click Update to save.`);
+  async function handlePairBluetooth() {
+    setPrinterNotice('');
+    setError('');
+    try {
+      const dev = await pairBluetoothPrinterDevice();
+      await addPairedDeviceToSettings(dev, 'Paired Bluetooth printer');
+    } catch (err) {
+      setPrinterNotice(err instanceof Error ? err.message : 'Bluetooth pairing cancelled.');
+    }
   }
 
-  function triggerTestPrint(mode: 'billing' | 'label') {
+  async function handleAddManualPrinter(e: FormEvent) {
+    e.preventDefault();
+    if (!newPrinterName.trim()) return;
+    setError('');
+
+    const rawAddr = newPrinterAddr.trim();
+    let host: string | undefined;
+    let port: number | undefined;
+    let formattedAddr = rawAddr;
+
+    if (newPrinterConn === 'Network / Wireless' && rawAddr) {
+      const match = /^(?:\[([^\]]+)\]|([^:\s]+))(?::(\d{1,5}))?$/.exec(rawAddr.replace(/^socket:\/\//i, ''));
+      if (!match) {
+        setError('Enter a valid IP or host:port (e.g. 192.168.1.80 or 192.168.1.80:9100).');
+        return;
+      }
+      host = (match[1] || match[2] || '').trim();
+      port = match[3] ? Number(match[3]) : 9100;
+      formattedAddr = `${host}:${port}`;
+    }
+
+    const id = `custom-${Date.now()}`;
+    const entry: SavedPrinterEntry = {
+      id,
+      name: newPrinterName.trim(),
+      model: newPrinterName.trim(),
+      connectionType: newPrinterConn,
+      role: newPrinterRole,
+      addressOrPort: formattedAddr || newPrinterConn,
+      host,
+      port,
+    };
+
+    const nextForm: StoreSettings = {
+      ...form,
+      printerConfig: {
+        ...form.printerConfig,
+        savedPrinters: [...form.printerConfig.savedPrinters, entry],
+      },
+    };
+    setForm(nextForm);
+    setNewPrinterName('');
+    setNewPrinterAddr('');
+    await refreshPrinters(nextForm);
+    setPrinterNotice(`Added printer "${entry.name}". Probed hardware connectivity—click Update Printer Settings to save.`);
+  }
+
+  async function handleRemoveSavedPrinter(id: string) {
+    const nextForm: StoreSettings = {
+      ...form,
+      printerConfig: {
+        ...form.printerConfig,
+        savedPrinters: form.printerConfig.savedPrinters.filter((p) => p.id !== id),
+      },
+    };
+    setForm(nextForm);
+    await refreshPrinters(nextForm);
+    setPrinterNotice('Removed printer from saved hardware list.');
+  }
+
+  async function handleTestPrinter(dev: HardwarePrinterDevice) {
+    setTestingDeviceId(dev.id);
+    try {
+      const res = await testPrinter(dev);
+      setPrinterNotice(
+        `${dev.name}: ${res.status}${res.latencyMs ? ` (${res.latencyMs}ms)` : ''} — ${res.message}`
+      );
+    } finally {
+      setTestingDeviceId(null);
+    }
+  }
+
+  async function handleDisconnectPrinter(dev: HardwarePrinterDevice) {
+    await disconnectPrinter(dev);
+    setPrinterNotice(`Disconnected "${dev.name}". Click Test / Reconnect when ready.`);
+  }
+
+  async function triggerTestPrint(mode: 'billing' | 'label') {
     setTestPrintMode(mode);
-    setTimeout(() => {
-      window.print();
-    }, 80);
+    const job = await enqueueTestPrint(mode, form);
+    if (job.status === 'failed') {
+      setPrinterNotice(
+        `Test print failed (${job.printerName}): ${job.errorMessage || 'Hardware unreachable'}. Use Retry in the queue below.`
+      );
+    } else {
+      setPrinterNotice(
+        `Test ${mode} print sent to "${job.printerName}" via ${job.transportUsed || job.connectionType}.`
+      );
+    }
   }
 
   function moveDashboardCard(index: number, direction: -1 | 1) {
@@ -712,15 +820,25 @@ export function SettingsPage({ token, user, settings, onSettingsUpdated }: Setti
             <div className="flex-1 min-h-0 flex flex-col">
               <div className="shrink-0 border-b border-[#DCE3EC] px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h3 className="text-sm font-bold text-[#173B57]">2. Printer Settings</h3>
+                  <h3 className="text-sm font-bold text-[#173B57]">2. Printer Hardware &amp; Queue Settings</h3>
                   <p className="text-[11px] text-[#5A6B7F]">
-                    Detect wired/wireless printers and assign separate defaults for billing receipts and barcode labels
+                    Real-time USB, LAN TCP 9100, OS Spooler ({platform}{spoolerAvailable ? ' active' : ''}), Serial &amp; Bluetooth thermal/label printer control
                   </p>
                 </div>
-                <div className="flex items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <label className="inline-flex items-center gap-1.5 rounded-lg border border-[#DCE3EC] bg-[#F5F7FA] px-2 py-1 text-[11px] font-medium text-[#173B57] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={autoMonitor}
+                      onChange={(e) => setAutoMonitor(e.target.checked)}
+                      className="h-3 w-3 rounded text-[#2878B5]"
+                    />
+                    <Activity className="h-3 w-3 text-[#2878B5]" />
+                    <span>Live Monitor</span>
+                  </label>
                   <button
                     type="button"
-                    onClick={scanPrinters}
+                    onClick={() => void scanPrinters()}
                     disabled={scanningPrinters}
                     className="inline-flex items-center gap-1 rounded-lg border border-[#DCE3EC] bg-[#EAF3FA] px-2.5 py-1 text-xs font-semibold text-[#173B57] hover:bg-[#d8eaf8]"
                   >
@@ -729,7 +847,7 @@ export function SettingsPage({ token, user, settings, onSettingsUpdated }: Setti
                   </button>
                   <button
                     type="button"
-                    onClick={handlePairUsb}
+                    onClick={() => void handlePairUsb()}
                     className="inline-flex items-center gap-1 rounded-lg border border-[#DCE3EC] bg-white px-2.5 py-1 text-xs font-medium text-[#173B57] hover:bg-[#EAF3FA]"
                   >
                     <Usb className="h-3.5 w-3.5 text-[#2878B5]" />
@@ -737,11 +855,19 @@ export function SettingsPage({ token, user, settings, onSettingsUpdated }: Setti
                   </button>
                   <button
                     type="button"
-                    onClick={handlePairSerial}
+                    onClick={() => void handlePairSerial()}
                     className="inline-flex items-center gap-1 rounded-lg border border-[#DCE3EC] bg-white px-2.5 py-1 text-xs font-medium text-[#173B57] hover:bg-[#EAF3FA]"
                   >
                     <Wifi className="h-3.5 w-3.5 text-[#2878B5]" />
                     <span>Pair Serial</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handlePairBluetooth()}
+                    className="inline-flex items-center gap-1 rounded-lg border border-[#DCE3EC] bg-white px-2.5 py-1 text-xs font-medium text-[#173B57] hover:bg-[#EAF3FA]"
+                  >
+                    <Bluetooth className="h-3.5 w-3.5 text-[#2878B5]" />
+                    <span>Pair Bluetooth</span>
                   </button>
                 </div>
               </div>
@@ -755,90 +881,178 @@ export function SettingsPage({ token, user, settings, onSettingsUpdated }: Setti
 
                 {/* Detected & Saved Printers Strip */}
                 <div className="rounded-xl border border-[#DCE3EC] bg-[#F5F7FA] p-3 space-y-2.5">
-                  <div className="flex items-center justify-between">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-xs font-bold text-[#173B57]">
-                      Connected &amp; Registered Printers ({detectedPrinters.length})
+                      Detected &amp; Registered Printers ({detectedPrinters.length})
+                    </span>
+                    <span className="text-[10px] text-[#5A6B7F]">
+                      Local USB &amp; LAN 9100 printers operate offline without internet access
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
-                    {detectedPrinters.map((dev) => (
-                      <div
-                        key={dev.id}
-                        className="rounded-lg border border-[#DCE3EC] bg-white p-2.5 flex flex-col justify-between gap-1.5"
-                      >
-                        <div>
-                          <div className="flex items-center justify-between gap-1">
-                            <span className="text-xs font-semibold text-[#173B57] truncate">
-                              {dev.name}
-                            </span>
-                            <span className="rounded bg-[#EAF3FA] px-1.5 py-0.5 text-[10px] font-semibold text-[#2878B5] shrink-0">
-                              {dev.status}
-                            </span>
+                  <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2">
+                    {detectedPrinters.map((dev) => {
+                      const isSaved = form.printerConfig.savedPrinters.some((p) => p.id === dev.id);
+                      const isBillingAssigned = form.printerConfig.billingPrinter.deviceId === dev.id;
+                      const isLabelAssigned = form.printerConfig.labelPrinter.deviceId === dev.id;
+                      return (
+                        <div
+                          key={dev.id}
+                          className="rounded-lg border border-[#DCE3EC] bg-white p-2.5 flex flex-col justify-between gap-2"
+                        >
+                          <div className="space-y-1">
+                            <div className="flex items-start justify-between gap-1.5">
+                              <div className="min-w-0">
+                                <div className="text-xs font-semibold text-[#173B57] truncate">
+                                  {dev.name}
+                                </div>
+                                <div className="text-[10px] text-[#5A6B7F] truncate">
+                                  {dev.connectionType} · {dev.model}
+                                </div>
+                              </div>
+                              <span
+                                className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold shrink-0 ${statusBadgeClass(dev.status)}`}
+                              >
+                                {dev.status}
+                                {typeof dev.latencyMs === 'number' && dev.latencyMs > 0 ? ` · ${dev.latencyMs}ms` : ''}
+                              </span>
+                            </div>
+
+                            <div className="text-[10px] font-mono text-[#5A6B7F] truncate">
+                              {dev.details}
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                              {dev.capabilities.escPos && (
+                                <span className="rounded bg-[#EAF3FA] px-1.5 py-0.5 text-[9px] font-semibold text-[#173B57]">
+                                  ESC/POS
+                                </span>
+                              )}
+                              {dev.capabilities.tspl && (
+                                <span className="rounded bg-[#EAF3FA] px-1.5 py-0.5 text-[9px] font-semibold text-[#173B57]">
+                                  TSPL
+                                </span>
+                              )}
+                              {dev.capabilities.zpl && (
+                                <span className="rounded bg-[#EAF3FA] px-1.5 py-0.5 text-[9px] font-semibold text-[#173B57]">
+                                  ZPL
+                                </span>
+                              )}
+                              {dev.capabilities.autoCut && (
+                                <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-700">
+                                  Auto-Cut
+                                </span>
+                              )}
+                              {isBillingAssigned && (
+                                <span className="rounded bg-[#2878B5] px-1.5 py-0.5 text-[9px] font-semibold text-white">
+                                  Billing Default
+                                </span>
+                              )}
+                              {isLabelAssigned && (
+                                <span className="rounded bg-[#173B57] px-1.5 py-0.5 text-[9px] font-semibold text-white">
+                                  Label Default
+                                </span>
+                              )}
+                            </div>
                           </div>
-                          <div className="text-[10px] text-[#5A6B7F] truncate">
-                            {dev.connectionType} · {dev.details}
+
+                          <div className="space-y-1 pt-1.5 border-t border-[#EEF2F6]">
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                disabled={testingDeviceId === dev.id}
+                                onClick={() => void handleTestPrinter(dev)}
+                                className="flex-1 inline-flex items-center justify-center gap-1 rounded border border-[#DCE3EC] px-1.5 py-0.5 text-[10px] font-semibold text-[#173B57] hover:bg-[#EAF3FA]"
+                              >
+                                <RefreshCw className={`h-2.5 w-2.5 ${testingDeviceId === dev.id ? 'animate-spin' : ''}`} />
+                                <span>{dev.status === 'Disconnected' || dev.status === 'Offline' ? 'Reconnect' : 'Test Link'}</span>
+                              </button>
+                              {dev.transport !== 'browser_dialog' && dev.status !== 'Disconnected' && (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleDisconnectPrinter(dev)}
+                                  className="inline-flex items-center gap-1 rounded border border-[#DCE3EC] px-1.5 py-0.5 text-[10px] font-medium text-[#5A6B7F] hover:bg-red-50 hover:text-red-600"
+                                  title="Disconnect printer"
+                                >
+                                  <Power className="h-2.5 w-2.5" />
+                                  <span>Disconnect</span>
+                                </button>
+                              )}
+                              {canModify && isSaved && (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleRemoveSavedPrinter(dev.id)}
+                                  className="rounded border border-[#DCE3EC] p-1 text-[#5A6B7F] hover:bg-red-50 hover:text-red-600"
+                                  title="Remove saved printer"
+                                  aria-label={`Remove ${dev.name}`}
+                                >
+                                  <Trash2 className="h-3 w-3" />
+                                </button>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                disabled={!canModify}
+                                onClick={() =>
+                                  setForm((prev) => ({
+                                    ...prev,
+                                    printerConfig: {
+                                      ...prev.printerConfig,
+                                      billingPrinter: {
+                                        ...prev.printerConfig.billingPrinter,
+                                        deviceId: dev.id,
+                                        printerName: dev.name,
+                                        connectionType: dev.connectionType,
+                                        addressOrPort: dev.addressOrPort || dev.queueName || dev.details,
+                                      },
+                                    },
+                                  }))
+                                }
+                                className="flex-1 rounded border border-[#DCE3EC] px-2 py-0.5 text-[10px] font-semibold text-[#173B57] hover:bg-[#EAF3FA]"
+                              >
+                                Use for Billing
+                              </button>
+                              <button
+                                type="button"
+                                disabled={!canModify}
+                                onClick={() =>
+                                  setForm((prev) => ({
+                                    ...prev,
+                                    printerConfig: {
+                                      ...prev.printerConfig,
+                                      labelPrinter: {
+                                        ...prev.printerConfig.labelPrinter,
+                                        deviceId: dev.id,
+                                        printerName: dev.name,
+                                        connectionType: dev.connectionType,
+                                        addressOrPort: dev.addressOrPort || dev.queueName || dev.details,
+                                      },
+                                    },
+                                  }))
+                                }
+                                className="flex-1 rounded border border-[#DCE3EC] px-2 py-0.5 text-[10px] font-semibold text-[#173B57] hover:bg-[#EAF3FA]"
+                              >
+                                Use for Labels
+                              </button>
+                            </div>
                           </div>
                         </div>
-                        <div className="flex items-center gap-1.5 pt-1 border-t border-[#EEF2F6]">
-                          <button
-                            type="button"
-                            disabled={!canModify}
-                            onClick={() =>
-                              setForm((prev) => ({
-                                ...prev,
-                                printerConfig: {
-                                  ...prev.printerConfig,
-                                  billingPrinter: {
-                                    ...prev.printerConfig.billingPrinter,
-                                    deviceId: dev.id,
-                                    printerName: dev.name,
-                                    connectionType: dev.connectionType,
-                                  },
-                                },
-                              }))
-                            }
-                            className="flex-1 rounded border border-[#DCE3EC] px-2 py-0.5 text-[10px] font-semibold text-[#173B57] hover:bg-[#EAF3FA]"
-                          >
-                            Use for Billing
-                          </button>
-                          <button
-                            type="button"
-                            disabled={!canModify}
-                            onClick={() =>
-                              setForm((prev) => ({
-                                ...prev,
-                                printerConfig: {
-                                  ...prev.printerConfig,
-                                  labelPrinter: {
-                                    ...prev.printerConfig.labelPrinter,
-                                    deviceId: dev.id,
-                                    printerName: dev.name,
-                                    connectionType: dev.connectionType,
-                                  },
-                                },
-                              }))
-                            }
-                            className="flex-1 rounded border border-[#DCE3EC] px-2 py-0.5 text-[10px] font-semibold text-[#173B57] hover:bg-[#EAF3FA]"
-                          >
-                            Use for Labels
-                          </button>
-                        </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
 
-                  {/* Add Wired/Wireless Printer */}
+                  {/* Add Wired/Wireless/Network Printer */}
                   {canModify && (
                     <form
-                      onSubmit={handleAddManualPrinter}
+                      onSubmit={(e) => void handleAddManualPrinter(e)}
                       className="grid grid-cols-1 sm:grid-cols-12 gap-2 pt-2 border-t border-[#DCE3EC]"
                     >
                       <input
                         type="text"
                         value={newPrinterName}
                         onChange={(e) => setNewPrinterName(e.target.value)}
-                        placeholder="Add printer name (e.g. Epson TM-T82 WiFi)"
+                        placeholder="Add printer name (e.g. Epson TM-T82 WiFi / TSC TE244)"
                         className="sm:col-span-4 rounded-lg border border-[#DCE3EC] bg-white px-2.5 py-1 text-xs text-[#263445] focus:border-[#2878B5] focus:outline-none"
                       />
                       <select
@@ -846,15 +1060,16 @@ export function SettingsPage({ token, user, settings, onSettingsUpdated }: Setti
                         onChange={(e) => setNewPrinterConn(e.target.value as PrinterConnectionType)}
                         className="sm:col-span-3 rounded-lg border border-[#DCE3EC] bg-white px-2 py-1 text-xs text-[#263445]"
                       >
-                        <option value="Network / Wireless">Network / Wireless</option>
+                        <option value="Network / Wireless">Network / Wireless (TCP 9100)</option>
                         <option value="USB / Wired">USB / Wired</option>
+                        <option value="Bluetooth">Bluetooth</option>
                         <option value="System Print Dialog">System Print Dialog</option>
                       </select>
                       <input
                         type="text"
                         value={newPrinterAddr}
                         onChange={(e) => setNewPrinterAddr(e.target.value)}
-                        placeholder="IP / Port (e.g. 192.168.1.80)"
+                        placeholder="IP:Port (e.g. 192.168.1.80:9100)"
                         className="sm:col-span-2 rounded-lg border border-[#DCE3EC] bg-white px-2.5 py-1 text-xs text-[#263445] focus:border-[#2878B5] focus:outline-none"
                       />
                       <select
@@ -888,12 +1103,12 @@ export function SettingsPage({ token, user, settings, onSettingsUpdated }: Setti
                   <div className="rounded-xl border border-[#DCE3EC] bg-white p-3.5 space-y-2.5">
                     <div className="flex items-center justify-between border-b border-[#EEF2F6] pb-2">
                       <div>
-                        <h4 className="text-xs font-bold text-[#173B57]">Billing Receipt Printer</h4>
-                        <p className="text-[10px] text-[#5A6B7F]">Default printer for POS checkout slips</p>
+                        <h4 className="text-xs font-bold text-[#173B57]">Billing Receipt Printer (ESC/POS)</h4>
+                        <p className="text-[10px] text-[#5A6B7F]">Default printer for checkout receipts &amp; reprints</p>
                       </div>
                       <button
                         type="button"
-                        onClick={() => triggerTestPrint('billing')}
+                        onClick={() => void triggerTestPrint('billing')}
                         className="inline-flex items-center gap-1 rounded-lg border border-[#DCE3EC] bg-[#EAF3FA] px-2.5 py-1 text-[11px] font-semibold text-[#173B57] hover:bg-[#d8eaf8]"
                       >
                         <Printer className="h-3 w-3" />
@@ -902,27 +1117,52 @@ export function SettingsPage({ token, user, settings, onSettingsUpdated }: Setti
                     </div>
 
                     <div className="space-y-2">
-                      <div>
-                        <label className="block text-[11px] font-semibold text-[#263445] mb-0.5">
-                          Printer Name
-                        </label>
-                        <input
-                          type="text"
-                          value={form.printerConfig.billingPrinter.printerName}
-                          onChange={(e) =>
-                            setForm((prev) => ({
-                              ...prev,
-                              printerConfig: {
-                                ...prev.printerConfig,
-                                billingPrinter: {
-                                  ...prev.printerConfig.billingPrinter,
-                                  printerName: e.target.value,
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label className="block text-[11px] font-semibold text-[#263445] mb-0.5">
+                            Printer Name
+                          </label>
+                          <input
+                            type="text"
+                            value={form.printerConfig.billingPrinter.printerName}
+                            onChange={(e) =>
+                              setForm((prev) => ({
+                                ...prev,
+                                printerConfig: {
+                                  ...prev.printerConfig,
+                                  billingPrinter: {
+                                    ...prev.printerConfig.billingPrinter,
+                                    printerName: e.target.value,
+                                  },
                                 },
-                              },
-                            }))
-                          }
-                          className="w-full rounded-lg border border-[#DCE3EC] px-2.5 py-1.5 text-xs text-[#263445]"
-                        />
+                              }))
+                            }
+                            className="w-full rounded-lg border border-[#DCE3EC] px-2.5 py-1.5 text-xs text-[#263445]"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-semibold text-[#263445] mb-0.5">
+                            Address / Port / Queue
+                          </label>
+                          <input
+                            type="text"
+                            value={form.printerConfig.billingPrinter.addressOrPort || ''}
+                            onChange={(e) =>
+                              setForm((prev) => ({
+                                ...prev,
+                                printerConfig: {
+                                  ...prev.printerConfig,
+                                  billingPrinter: {
+                                    ...prev.printerConfig.billingPrinter,
+                                    addressOrPort: e.target.value,
+                                  },
+                                },
+                              }))
+                            }
+                            placeholder="192.168.1.80:9100 or CUPS queue"
+                            className="w-full rounded-lg border border-[#DCE3EC] px-2.5 py-1.5 text-xs font-mono text-[#263445]"
+                          />
+                        </div>
                       </div>
 
                       <div className="grid grid-cols-2 gap-2">
@@ -949,6 +1189,7 @@ export function SettingsPage({ token, user, settings, onSettingsUpdated }: Setti
                             <option value="System Print Dialog">System Print Dialog</option>
                             <option value="USB / Wired">USB / Wired</option>
                             <option value="Network / Wireless">Network / Wireless</option>
+                            <option value="Bluetooth">Bluetooth</option>
                           </select>
                         </div>
                         <div>
@@ -979,10 +1220,10 @@ export function SettingsPage({ token, user, settings, onSettingsUpdated }: Setti
                         </div>
                       </div>
 
-                      <div className="grid grid-cols-2 gap-2 items-center">
+                      <div className="grid grid-cols-3 gap-2">
                         <div>
                           <label className="block text-[11px] font-semibold text-[#263445] mb-0.5">
-                            Copies per Bill
+                            Copies
                           </label>
                           <input
                             type="number"
@@ -1001,51 +1242,142 @@ export function SettingsPage({ token, user, settings, onSettingsUpdated }: Setti
                                 },
                               }))
                             }
-                            className="w-full rounded-lg border border-[#DCE3EC] px-2.5 py-1 text-xs tabular-nums"
+                            className="w-full rounded-lg border border-[#DCE3EC] px-2 py-1 text-xs tabular-nums"
                           />
                         </div>
-                        <div className="space-y-1 pt-3">
-                          <label className="flex items-center gap-2 text-xs text-[#263445] cursor-pointer">
-                            <input
-                              type="checkbox"
-                              checked={form.printerConfig.billingPrinter.isDefault}
-                              onChange={(e) =>
-                                setForm((prev) => ({
-                                  ...prev,
-                                  printerConfig: {
-                                    ...prev.printerConfig,
-                                    billingPrinter: {
-                                      ...prev.printerConfig.billingPrinter,
-                                      isDefault: e.target.checked,
-                                    },
-                                  },
-                                }))
-                              }
-                              className="h-3.5 w-3.5 rounded text-[#2878B5]"
-                            />
-                            <span>Default Billing Printer</span>
+                        <div>
+                          <label className="block text-[11px] font-semibold text-[#263445] mb-0.5">
+                            Print Density
                           </label>
-                          <label className="flex items-center gap-2 text-xs text-[#263445] cursor-pointer">
-                            <input
-                              type="checkbox"
-                              checked={form.printerConfig.billingPrinter.autoPrintOnCheckout}
-                              onChange={(e) =>
-                                setForm((prev) => ({
-                                  ...prev,
-                                  printerConfig: {
-                                    ...prev.printerConfig,
-                                    billingPrinter: {
-                                      ...prev.printerConfig.billingPrinter,
-                                      autoPrintOnCheckout: e.target.checked,
-                                    },
+                          <select
+                            value={form.printerConfig.billingPrinter.printDensity || 'normal'}
+                            onChange={(e) =>
+                              setForm((prev) => ({
+                                ...prev,
+                                printerConfig: {
+                                  ...prev.printerConfig,
+                                  billingPrinter: {
+                                    ...prev.printerConfig.billingPrinter,
+                                    printDensity: e.target.value as PrinterDensity,
                                   },
-                                }))
-                              }
-                              className="h-3.5 w-3.5 rounded text-[#2878B5]"
-                            />
-                            <span>Auto-open Print on Checkout</span>
-                          </label>
+                                },
+                              }))
+                            }
+                            className="w-full rounded-lg border border-[#DCE3EC] px-2 py-1 text-xs text-[#263445]"
+                          >
+                            <option value="light">Light</option>
+                            <option value="normal">Normal</option>
+                            <option value="dark">Dark</option>
+                          </select>
                         </div>
+                        <div>
+                          <label className="block text-[11px] font-semibold text-[#263445] mb-0.5">
+                            Margins
+                          </label>
+                          <select
+                            value={form.printerConfig.billingPrinter.marginPreset || 'compact'}
+                            onChange={(e) =>
+                              setForm((prev) => ({
+                                ...prev,
+                                printerConfig: {
+                                  ...prev.printerConfig,
+                                  billingPrinter: {
+                                    ...prev.printerConfig.billingPrinter,
+                                    marginPreset: e.target.value as PrinterMarginPreset,
+                                  },
+                                },
+                              }))
+                            }
+                            className="w-full rounded-lg border border-[#DCE3EC] px-2 py-1 text-xs text-[#263445]"
+                          >
+                            <option value="compact">Compact</option>
+                            <option value="normal">Normal</option>
+                            <option value="wide">Wide</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-1.5 pt-1">
+                        <label className="flex items-center gap-2 text-xs text-[#263445] cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={form.printerConfig.billingPrinter.isDefault}
+                            onChange={(e) =>
+                              setForm((prev) => ({
+                                ...prev,
+                                printerConfig: {
+                                  ...prev.printerConfig,
+                                  billingPrinter: {
+                                    ...prev.printerConfig.billingPrinter,
+                                    isDefault: e.target.checked,
+                                  },
+                                },
+                              }))
+                            }
+                            className="h-3.5 w-3.5 rounded text-[#2878B5]"
+                          />
+                          <span>Default Billing Printer</span>
+                        </label>
+                        <label className="flex items-center gap-2 text-xs text-[#263445] cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={form.printerConfig.billingPrinter.autoPrintOnCheckout}
+                            onChange={(e) =>
+                              setForm((prev) => ({
+                                ...prev,
+                                printerConfig: {
+                                  ...prev.printerConfig,
+                                  billingPrinter: {
+                                    ...prev.printerConfig.billingPrinter,
+                                    autoPrintOnCheckout: e.target.checked,
+                                  },
+                                },
+                              }))
+                            }
+                            className="h-3.5 w-3.5 rounded text-[#2878B5]"
+                          />
+                          <span>Auto-Print on Checkout</span>
+                        </label>
+                        <label className="flex items-center gap-2 text-xs text-[#263445] cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={form.printerConfig.billingPrinter.escPosEnabled !== false}
+                            onChange={(e) =>
+                              setForm((prev) => ({
+                                ...prev,
+                                printerConfig: {
+                                  ...prev.printerConfig,
+                                  billingPrinter: {
+                                    ...prev.printerConfig.billingPrinter,
+                                    escPosEnabled: e.target.checked,
+                                  },
+                                },
+                              }))
+                            }
+                            className="h-3.5 w-3.5 rounded text-[#2878B5]"
+                          />
+                          <span>ESC/POS Direct Commands</span>
+                        </label>
+                        <label className="flex items-center gap-2 text-xs text-[#263445] cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={form.printerConfig.billingPrinter.autoCut !== false}
+                            onChange={(e) =>
+                              setForm((prev) => ({
+                                ...prev,
+                                printerConfig: {
+                                  ...prev.printerConfig,
+                                  billingPrinter: {
+                                    ...prev.printerConfig.billingPrinter,
+                                    autoCut: e.target.checked,
+                                  },
+                                },
+                              }))
+                            }
+                            className="h-3.5 w-3.5 rounded text-[#2878B5]"
+                          />
+                          <span>Auto-Cut Paper</span>
+                        </label>
                       </div>
                     </div>
                   </div>
@@ -1054,12 +1386,12 @@ export function SettingsPage({ token, user, settings, onSettingsUpdated }: Setti
                   <div className="rounded-xl border border-[#DCE3EC] bg-white p-3.5 space-y-2.5">
                     <div className="flex items-center justify-between border-b border-[#EEF2F6] pb-2">
                       <div>
-                        <h4 className="text-xs font-bold text-[#173B57]">Barcode &amp; Label Printer</h4>
-                        <p className="text-[10px] text-[#5A6B7F]">Default printer for garment tags &amp; stickers</p>
+                        <h4 className="text-xs font-bold text-[#173B57]">Barcode &amp; Label Printer (TSPL / ZPL)</h4>
+                        <p className="text-[10px] text-[#5A6B7F]">Default printer for garment tags &amp; barcode labels</p>
                       </div>
                       <button
                         type="button"
-                        onClick={() => triggerTestPrint('label')}
+                        onClick={() => void triggerTestPrint('label')}
                         className="inline-flex items-center gap-1 rounded-lg border border-[#DCE3EC] bg-[#EAF3FA] px-2.5 py-1 text-[11px] font-semibold text-[#173B57] hover:bg-[#d8eaf8]"
                       >
                         <Printer className="h-3 w-3" />
@@ -1068,30 +1400,55 @@ export function SettingsPage({ token, user, settings, onSettingsUpdated }: Setti
                     </div>
 
                     <div className="space-y-2">
-                      <div>
-                        <label className="block text-[11px] font-semibold text-[#263445] mb-0.5">
-                          Printer Name
-                        </label>
-                        <input
-                          type="text"
-                          value={form.printerConfig.labelPrinter.printerName}
-                          onChange={(e) =>
-                            setForm((prev) => ({
-                              ...prev,
-                              printerConfig: {
-                                ...prev.printerConfig,
-                                labelPrinter: {
-                                  ...prev.printerConfig.labelPrinter,
-                                  printerName: e.target.value,
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label className="block text-[11px] font-semibold text-[#263445] mb-0.5">
+                            Printer Name
+                          </label>
+                          <input
+                            type="text"
+                            value={form.printerConfig.labelPrinter.printerName}
+                            onChange={(e) =>
+                              setForm((prev) => ({
+                                ...prev,
+                                printerConfig: {
+                                  ...prev.printerConfig,
+                                  labelPrinter: {
+                                    ...prev.printerConfig.labelPrinter,
+                                    printerName: e.target.value,
+                                  },
                                 },
-                              },
-                            }))
-                          }
-                          className="w-full rounded-lg border border-[#DCE3EC] px-2.5 py-1.5 text-xs text-[#263445]"
-                        />
+                              }))
+                            }
+                            className="w-full rounded-lg border border-[#DCE3EC] px-2.5 py-1.5 text-xs text-[#263445]"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-semibold text-[#263445] mb-0.5">
+                            Address / Port / Queue
+                          </label>
+                          <input
+                            type="text"
+                            value={form.printerConfig.labelPrinter.addressOrPort || ''}
+                            onChange={(e) =>
+                              setForm((prev) => ({
+                                ...prev,
+                                printerConfig: {
+                                  ...prev.printerConfig,
+                                  labelPrinter: {
+                                    ...prev.printerConfig.labelPrinter,
+                                    addressOrPort: e.target.value,
+                                  },
+                                },
+                              }))
+                            }
+                            placeholder="192.168.1.90:9100 or USB queue"
+                            className="w-full rounded-lg border border-[#DCE3EC] px-2.5 py-1.5 text-xs font-mono text-[#263445]"
+                          />
+                        </div>
                       </div>
 
-                      <div className="grid grid-cols-2 gap-2">
+                      <div className="grid grid-cols-3 gap-2">
                         <div>
                           <label className="block text-[11px] font-semibold text-[#263445] mb-0.5">
                             Printer Type
@@ -1115,6 +1472,7 @@ export function SettingsPage({ token, user, settings, onSettingsUpdated }: Setti
                             <option value="System Print Dialog">System Print Dialog</option>
                             <option value="USB / Wired">USB / Wired</option>
                             <option value="Network / Wireless">Network / Wireless</option>
+                            <option value="Bluetooth">Bluetooth</option>
                           </select>
                         </div>
                         <div>
@@ -1144,12 +1502,38 @@ export function SettingsPage({ token, user, settings, onSettingsUpdated }: Setti
                             ))}
                           </select>
                         </div>
-                      </div>
-
-                      <div className="grid grid-cols-2 gap-2 items-center">
                         <div>
                           <label className="block text-[11px] font-semibold text-[#263445] mb-0.5">
-                            Default Label Copies
+                            Command Language
+                          </label>
+                          <select
+                            value={form.printerConfig.labelPrinter.barcodeFormat || 'System Sheet'}
+                            onChange={(e) =>
+                              setForm((prev) => ({
+                                ...prev,
+                                printerConfig: {
+                                  ...prev.printerConfig,
+                                  labelPrinter: {
+                                    ...prev.printerConfig.labelPrinter,
+                                    barcodeFormat: e.target.value as LabelCommandProtocol,
+                                  },
+                                },
+                              }))
+                            }
+                            className="w-full rounded-lg border border-[#DCE3EC] px-2 py-1.5 text-xs text-[#263445]"
+                          >
+                            <option value="System Sheet">System Sheet (SVG)</option>
+                            <option value="TSPL">TSPL (TSC / Xprinter)</option>
+                            <option value="ZPL">ZPL (Zebra)</option>
+                            <option value="ESC/POS">ESC/POS Thermal</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-3 gap-2">
+                        <div>
+                          <label className="block text-[11px] font-semibold text-[#263445] mb-0.5">
+                            Default Copies
                           </label>
                           <input
                             type="number"
@@ -1168,55 +1552,199 @@ export function SettingsPage({ token, user, settings, onSettingsUpdated }: Setti
                                 },
                               }))
                             }
-                            className="w-full rounded-lg border border-[#DCE3EC] px-2.5 py-1 text-xs tabular-nums"
+                            className="w-full rounded-lg border border-[#DCE3EC] px-2 py-1 text-xs tabular-nums"
                           />
                         </div>
-                        <div className="space-y-1 pt-3">
-                          <label className="flex items-center gap-2 text-xs text-[#263445] cursor-pointer">
-                            <input
-                              type="checkbox"
-                              checked={form.printerConfig.labelPrinter.isDefault}
-                              onChange={(e) =>
-                                setForm((prev) => ({
-                                  ...prev,
-                                  printerConfig: {
-                                    ...prev.printerConfig,
-                                    labelPrinter: {
-                                      ...prev.printerConfig.labelPrinter,
-                                      isDefault: e.target.checked,
-                                    },
-                                  },
-                                }))
-                              }
-                              className="h-3.5 w-3.5 rounded text-[#2878B5]"
-                            />
-                            <span>Default Label Printer</span>
+                        <div>
+                          <label className="block text-[11px] font-semibold text-[#263445] mb-0.5">
+                            Print Density
                           </label>
-                          <label className="flex items-center gap-2 text-xs text-[#263445] cursor-pointer">
-                            <input
-                              type="checkbox"
-                              checked={form.printerConfig.labelPrinter.showPriceOnLabel}
-                              onChange={(e) =>
-                                setForm((prev) => ({
-                                  ...prev,
-                                  printerConfig: {
-                                    ...prev.printerConfig,
-                                    labelPrinter: {
-                                      ...prev.printerConfig.labelPrinter,
-                                      showPriceOnLabel: e.target.checked,
-                                    },
+                          <select
+                            value={form.printerConfig.labelPrinter.printDensity || 'normal'}
+                            onChange={(e) =>
+                              setForm((prev) => ({
+                                ...prev,
+                                printerConfig: {
+                                  ...prev.printerConfig,
+                                  labelPrinter: {
+                                    ...prev.printerConfig.labelPrinter,
+                                    printDensity: e.target.value as PrinterDensity,
                                   },
-                                }))
-                              }
-                              className="h-3.5 w-3.5 rounded text-[#2878B5]"
-                            />
-                            <span>Show Price on Garment Tag</span>
-                          </label>
+                                },
+                              }))
+                            }
+                            className="w-full rounded-lg border border-[#DCE3EC] px-2 py-1 text-xs text-[#263445]"
+                          >
+                            <option value="light">Light</option>
+                            <option value="normal">Normal</option>
+                            <option value="dark">Dark</option>
+                          </select>
                         </div>
+                        <div>
+                          <label className="block text-[11px] font-semibold text-[#263445] mb-0.5">
+                            Margins
+                          </label>
+                          <select
+                            value={form.printerConfig.labelPrinter.marginPreset || 'compact'}
+                            onChange={(e) =>
+                              setForm((prev) => ({
+                                ...prev,
+                                printerConfig: {
+                                  ...prev.printerConfig,
+                                  labelPrinter: {
+                                    ...prev.printerConfig.labelPrinter,
+                                    marginPreset: e.target.value as PrinterMarginPreset,
+                                  },
+                                },
+                              }))
+                            }
+                            className="w-full rounded-lg border border-[#DCE3EC] px-2 py-1 text-xs text-[#263445]"
+                          >
+                            <option value="compact">Compact</option>
+                            <option value="normal">Normal</option>
+                            <option value="wide">Wide</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-3 gap-1.5 pt-1">
+                        <label className="flex items-center gap-1.5 text-xs text-[#263445] cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={form.printerConfig.labelPrinter.isDefault}
+                            onChange={(e) =>
+                              setForm((prev) => ({
+                                ...prev,
+                                printerConfig: {
+                                  ...prev.printerConfig,
+                                  labelPrinter: {
+                                    ...prev.printerConfig.labelPrinter,
+                                    isDefault: e.target.checked,
+                                  },
+                                },
+                              }))
+                            }
+                            className="h-3.5 w-3.5 rounded text-[#2878B5]"
+                          />
+                          <span>Default Label</span>
+                        </label>
+                        <label className="flex items-center gap-1.5 text-xs text-[#263445] cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={form.printerConfig.labelPrinter.showShopNameOnLabel}
+                            onChange={(e) =>
+                              setForm((prev) => ({
+                                ...prev,
+                                printerConfig: {
+                                  ...prev.printerConfig,
+                                  labelPrinter: {
+                                    ...prev.printerConfig.labelPrinter,
+                                    showShopNameOnLabel: e.target.checked,
+                                  },
+                                },
+                              }))
+                            }
+                            className="h-3.5 w-3.5 rounded text-[#2878B5]"
+                          />
+                          <span>Shop Name</span>
+                        </label>
+                        <label className="flex items-center gap-1.5 text-xs text-[#263445] cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={form.printerConfig.labelPrinter.showPriceOnLabel}
+                            onChange={(e) =>
+                              setForm((prev) => ({
+                                ...prev,
+                                printerConfig: {
+                                  ...prev.printerConfig,
+                                  labelPrinter: {
+                                    ...prev.printerConfig.labelPrinter,
+                                    showPriceOnLabel: e.target.checked,
+                                  },
+                                },
+                              }))
+                            }
+                            className="h-3.5 w-3.5 rounded text-[#2878B5]"
+                          />
+                          <span>Show Price</span>
+                        </label>
                       </div>
                     </div>
                   </div>
                 </fieldset>
+
+                {/* Live Print Queue Monitor */}
+                <div className="rounded-xl border border-[#DCE3EC] bg-white p-3 space-y-2">
+                  <div className="flex items-center justify-between border-b border-[#EEF2F6] pb-1.5">
+                    <div>
+                      <h4 className="text-xs font-bold text-[#173B57]">
+                        Real-Time Print Queue ({printJobs.length})
+                      </h4>
+                      <p className="text-[10px] text-[#5A6B7F]">
+                        Tracks receipt &amp; label jobs, enforces duplicate print suppression, and enables instant retry on failure
+                      </p>
+                    </div>
+                    {printJobs.some((j) => j.status === 'completed') && (
+                      <button
+                        type="button"
+                        onClick={clearCompletedJobs}
+                        className="rounded-lg border border-[#DCE3EC] bg-[#F5F7FA] px-2.5 py-1 text-[11px] font-medium text-[#173B57] hover:bg-[#EAF3FA]"
+                      >
+                        Clear Completed
+                      </button>
+                    )}
+                  </div>
+
+                  {printJobs.length === 0 ? (
+                    <div className="py-3 text-center text-xs text-[#5A6B7F]">
+                      No print jobs queued in this session yet. Use Test Billing Print or checkout from POS to monitor live jobs.
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-[#EEF2F6]">
+                      {printJobs.slice(0, 8).map((job) => (
+                        <div key={job.id} className="py-1.5 flex items-center justify-between gap-2 text-xs">
+                          <div className="min-w-0">
+                            <div className="font-semibold text-[#173B57] truncate">{job.title}</div>
+                            <div className="text-[10px] text-[#5A6B7F] truncate">
+                              {job.printerName} · {job.transportUsed || job.connectionType} · Attempt #{job.attempts}
+                              {job.errorMessage ? ` · ${job.errorMessage}` : ''}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <span
+                              className={`rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase ${
+                                job.status === 'completed'
+                                  ? 'bg-emerald-50 text-emerald-700'
+                                  : job.status === 'failed'
+                                    ? 'bg-red-50 text-red-700'
+                                    : 'bg-sky-50 text-[#2878B5]'
+                              }`}
+                            >
+                              {job.status}
+                            </span>
+                            {job.status === 'failed' && (
+                              <button
+                                type="button"
+                                onClick={() => void retryJob(job.id)}
+                                className="rounded border border-[#2878B5] bg-[#EAF3FA] px-2 py-0.5 text-[10px] font-semibold text-[#173B57] hover:bg-[#d8eaf8]"
+                              >
+                                Retry
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => dismissJob(job.id)}
+                              className="text-[#5A6B7F] hover:text-red-600"
+                              title="Dismiss job"
+                            >
+                              <XCircle className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
 
               {canModify && (
@@ -1235,127 +1763,718 @@ export function SettingsPage({ token, user, settings, onSettingsUpdated }: Setti
             </div>
           )}
 
-          {/* 3. THEMES */}
+          {/* 3. THEMES & APPEARANCE */}
           {activeSection === 'themes' && (
             <div className="flex-1 min-h-0 flex flex-col">
-              <div className="shrink-0 border-b border-[#DCE3EC] px-4 py-2.5 flex items-center justify-between">
+              {/* Header Bar */}
+              <div className="shrink-0 border-b border-[#DCE3EC] px-4 py-3 flex flex-wrap items-center justify-between gap-3 bg-white">
                 <div>
-                  <h3 className="text-sm font-bold text-[#173B57]">3. Application Themes</h3>
-                  <p className="text-[11px] text-[#5A6B7F]">
-                    Select a theme to preview live across navigation, headers, buttons, tables, and login screen
+                  <div className="flex items-center gap-2">
+                    <Palette className="h-4 w-4 text-[var(--theme-accent,#2878B5)]" />
+                    <h3 className="text-sm font-bold text-[#173B57]">3. Themes &amp; Appearance Settings</h3>
+                    {(form.themeId !== settings.themeId || form.fontId !== settings.fontId) && (
+                      <span className="rounded-full bg-amber-100 text-amber-800 px-2 py-0.5 text-[10px] font-semibold">
+                        Previewing Unsaved Changes
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-[#5A6B7F] mt-0.5">
+                    Customize the global color palette and typography across POS billing, dashboard, navigation, tables, and receipts.
                   </p>
                 </div>
-                {form.themeId !== settings.themeId && (
-                  <button
-                    type="button"
-                    onClick={() => setForm((prev) => ({ ...prev, themeId: settings.themeId }))}
-                    className="inline-flex items-center gap-1 rounded-lg border border-[#DCE3EC] bg-white px-2.5 py-1 text-xs font-medium text-[#263445] hover:bg-[#EAF3FA]"
-                  >
-                    <RotateCcw className="h-3.5 w-3.5" />
-                    <span>Revert Preview</span>
-                  </button>
-                )}
-              </div>
 
-              <div className="flex-1 min-h-0 overflow-y-auto p-4 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 content-start">
-                {THEME_PRESETS.map((theme) => {
-                  const selected = form.themeId === theme.id;
-                  return (
+                <div className="flex items-center gap-2">
+                  {(form.themeId !== settings.themeId || form.fontId !== settings.fontId) && (
                     <button
-                      key={theme.id}
                       type="button"
-                      disabled={!canModify}
-                      onClick={() => setForm((prev) => ({ ...prev, themeId: theme.id }))}
-                      className={`text-left rounded-xl border p-3.5 transition-all flex flex-col justify-between gap-3 ${
-                        selected
-                          ? 'border-[#2878B5] ring-2 ring-[#2878B5]/25 bg-white shadow-sm'
-                          : 'border-[#DCE3EC] bg-white hover:border-[#2878B5]/60'
+                      onClick={() =>
+                        setForm((prev) => ({
+                          ...prev,
+                          themeId: settings.themeId,
+                          fontId: settings.fontId,
+                        }))
+                      }
+                      className="inline-flex items-center gap-1 rounded-lg border border-[#DCE3EC] bg-white px-2.5 py-1 text-xs font-medium text-[#263445] hover:bg-[#EAF3FA]"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      <span>Revert Preview</span>
+                    </button>
+                  )}
+
+                  {/* Sub-tab Switcher */}
+                  <div className="flex items-center rounded-lg border border-[#DCE3EC] p-0.5 bg-[#F5F7FA]">
+                    <button
+                      type="button"
+                      onClick={() => setAppearanceSubTab('themes')}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-semibold transition-colors ${
+                        appearanceSubTab === 'themes'
+                          ? 'bg-white text-[#173B57] shadow-xs'
+                          : 'text-[#5A6B7F] hover:text-[#173B57]'
                       }`}
                     >
-                      {/* Miniature Live UI Preview */}
-                      <div
-                        className="rounded-lg border overflow-hidden shadow-xs"
-                        style={{ backgroundColor: theme.bg, borderColor: theme.border }}
-                      >
-                        <div
-                          className="px-2.5 py-1.5 flex items-center justify-between"
-                          style={{ backgroundColor: theme.primary, color: '#ffffff' }}
-                        >
-                          <span className="text-[10px] font-bold tracking-tight">
-                            {form.shopName || 'Store Header'}
-                          </span>
-                          <span
-                            className="rounded px-1.5 py-0.5 text-[9px] font-semibold"
-                            style={{ backgroundColor: theme.accent }}
-                          >
-                            POS Active
-                          </span>
-                        </div>
-                        <div className="p-2.5 space-y-1.5">
-                          <div
-                            className="rounded px-2 py-1 text-[10px] font-semibold"
-                            style={{
-                              backgroundColor: theme.surfaceTint,
-                              color: theme.primary,
-                            }}
-                          >
-                            Table Header · Summary Tint
-                          </div>
-                          <div className="flex items-center justify-between gap-2 pt-0.5">
-                            <span className="text-[10px]" style={{ color: theme.muted }}>
-                              Body &amp; Muted Copy
-                            </span>
-                            <span
-                              className="rounded px-2 py-0.5 text-[10px] font-bold text-white"
-                              style={{ backgroundColor: theme.accent }}
-                            >
-                              Button
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="space-y-1.5">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-bold text-[#173B57]">{theme.name}</span>
-                          {selected && (
-                            <span className="inline-flex items-center gap-1 rounded-md bg-[#2878B5] px-2 py-0.5 text-[10px] font-bold text-white">
-                              <Check className="h-3 w-3" />
-                              <span>Selected</span>
-                            </span>
-                          )}
-                        </div>
-                        <p className="text-[11px] text-[#5A6B7F] leading-snug">{theme.subtitle}</p>
-                        <div className="flex items-center gap-1.5 pt-1">
-                          {[theme.primary, theme.accent, theme.surfaceTint, theme.bg].map((hex, i) => (
-                            <span
-                              key={i}
-                              className="h-4 w-4 rounded-full border border-black/15"
-                              style={{ backgroundColor: hex }}
-                              title={hex}
-                            />
-                          ))}
-                        </div>
-                      </div>
+                      <Palette className="h-3.5 w-3.5" />
+                      <span>Themes ({THEME_PRESETS.length})</span>
                     </button>
-                  );
-                })}
+                    <button
+                      type="button"
+                      onClick={() => setAppearanceSubTab('typography')}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-semibold transition-colors ${
+                        appearanceSubTab === 'typography'
+                          ? 'bg-white text-[#173B57] shadow-xs'
+                          : 'text-[#5A6B7F] hover:text-[#173B57]'
+                      }`}
+                    >
+                      <Type className="h-3.5 w-3.5" />
+                      <span>Typography ({FONT_PRESETS.length})</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAppearanceSubTab('preview')}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-semibold transition-colors ${
+                        appearanceSubTab === 'preview'
+                          ? 'bg-white text-[#173B57] shadow-xs'
+                          : 'text-[#5A6B7F] hover:text-[#173B57]'
+                      }`}
+                    >
+                      <Eye className="h-3.5 w-3.5" />
+                      <span>Live Sandbox</span>
+                    </button>
+                  </div>
+                </div>
               </div>
 
+              {/* Sub-tab 1: Application Themes */}
+              {appearanceSubTab === 'themes' && (
+                <div className="flex-1 min-h-0 flex flex-col">
+                  {/* Category Filter Pills */}
+                  <div className="shrink-0 border-b border-[#DCE3EC] bg-[#FAFBFD] px-4 py-2 flex items-center justify-between gap-2 overflow-x-auto">
+                    <div className="flex items-center gap-1.5 text-xs">
+                      <span className="text-[11px] font-semibold text-[#5A6B7F] uppercase tracking-wider mr-1">
+                        Category:
+                      </span>
+                      {[
+                        'All',
+                        'Modern & Corporate',
+                        'Luxury & Boutique',
+                        'Heritage & Artisanal',
+                        'Minimalist & Tech',
+                      ].map((cat) => (
+                        <button
+                          key={cat}
+                          type="button"
+                          onClick={() => setThemeCategoryFilter(cat)}
+                          className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                            themeCategoryFilter === cat
+                              ? 'bg-[#173B57] text-white shadow-xs'
+                              : 'bg-white border border-[#DCE3EC] text-[#5A6B7F] hover:bg-[#EAF3FA] hover:text-[#173B57]'
+                          }`}
+                        >
+                          {cat}
+                        </button>
+                      ))}
+                    </div>
+                    <span className="text-[11px] text-[#5A6B7F] shrink-0">
+                      Active: <strong className="text-[#173B57]">{getThemePreset(form.themeId).name}</strong>
+                    </span>
+                  </div>
+
+                  {/* Themes Grid */}
+                  <div className="flex-1 min-h-0 overflow-y-auto p-4 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5 content-start">
+                    {THEME_PRESETS.filter(
+                      (theme) =>
+                        themeCategoryFilter === 'All' || theme.category === themeCategoryFilter
+                    ).map((theme) => {
+                      const selected = form.themeId === theme.id;
+                      return (
+                        <div
+                          key={theme.id}
+                          onClick={() => {
+                            if (canModify) {
+                              setForm((prev) => ({ ...prev, themeId: theme.id }));
+                            }
+                          }}
+                          className={`rounded-xl border p-3.5 transition-all flex flex-col justify-between gap-3 cursor-pointer ${
+                            selected
+                              ? 'border-[#2878B5] ring-2 ring-[#2878B5]/25 bg-white shadow-sm'
+                              : 'border-[#DCE3EC] bg-white hover:border-[#2878B5]/60 hover:shadow-xs'
+                          }`}
+                        >
+                          {/* Miniature Live UI Preview Mockup */}
+                          <div
+                            className="rounded-lg border overflow-hidden shadow-xs"
+                            style={{ backgroundColor: theme.bg, borderColor: theme.border }}
+                          >
+                            {/* App Header simulation */}
+                            <div
+                              className="px-2.5 py-1.5 flex items-center justify-between"
+                              style={{ backgroundColor: theme.primary, color: '#ffffff' }}
+                            >
+                              <div className="flex items-center gap-1.5">
+                                <span
+                                  className="h-2 w-2 rounded-full"
+                                  style={{ backgroundColor: theme.accent }}
+                                />
+                                <span className="text-[10px] font-bold tracking-tight">
+                                  {form.shopName || 'Store Navigation'}
+                                </span>
+                              </div>
+                              <span
+                                className="rounded px-1.5 py-0.5 text-[9px] font-semibold"
+                                style={{ backgroundColor: theme.accent, color: '#ffffff' }}
+                              >
+                                POS Counter
+                              </span>
+                            </div>
+
+                            {/* Body & Table simulation */}
+                            <div className="p-2.5 space-y-1.5">
+                              <div
+                                className="rounded px-2 py-1 text-[10px] font-semibold flex items-center justify-between"
+                                style={{
+                                  backgroundColor: theme.surfaceTint,
+                                  color: theme.primary,
+                                  borderColor: theme.surfaceTintBorder,
+                                }}
+                              >
+                                <span>Linen Shirt · Navy / L</span>
+                                <span className="font-mono">₹1,850</span>
+                              </div>
+                              <div className="flex items-center justify-between gap-2 pt-0.5">
+                                <span className="text-[10px]" style={{ color: theme.muted }}>
+                                  Subtotal &amp; Tax Active
+                                </span>
+                                <span
+                                  className="rounded px-2 py-0.5 text-[10px] font-bold text-white shadow-xs"
+                                  style={{ backgroundColor: theme.accent }}
+                                >
+                                  Complete Bill
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* Theme Details & Swatches */}
+                          <div className="space-y-2">
+                            <div className="flex items-start justify-between gap-2">
+                              <div>
+                                <div className="flex items-center gap-1.5">
+                                  <h4 className="text-xs font-bold text-[#173B57]">{theme.name}</h4>
+                                  <span className="rounded px-1.5 py-0.5 text-[9px] font-medium bg-[#F0F4F8] text-[#5A6B7F]">
+                                    {theme.category}
+                                  </span>
+                                </div>
+                                <p className="text-[11px] text-[#5A6B7F] leading-snug mt-0.5">
+                                  {theme.subtitle}
+                                </p>
+                              </div>
+                              {selected && (
+                                <span className="inline-flex items-center gap-1 rounded-md bg-[#2878B5] px-2 py-0.5 text-[10px] font-bold text-white shrink-0">
+                                  <Check className="h-3 w-3" />
+                                  <span>Selected</span>
+                                </span>
+                              )}
+                            </div>
+
+                            {/* Swatches Bar */}
+                            <div className="flex items-center justify-between pt-1 border-t border-[#EEF2F6]">
+                              <div className="flex items-center gap-1.5">
+                                {[
+                                  { label: 'Primary', color: theme.primary },
+                                  { label: 'Primary Dark', color: theme.primaryDark },
+                                  { label: 'Accent', color: theme.accent },
+                                  { label: 'Surface', color: theme.surfaceTint },
+                                  { label: 'Background', color: theme.bg },
+                                ].map((swatch, i) => (
+                                  <span
+                                    key={i}
+                                    className="h-4 w-4 rounded-full border border-black/15 shadow-xs"
+                                    style={{ backgroundColor: swatch.color }}
+                                    title={`${swatch.label}: ${swatch.color}`}
+                                  />
+                                ))}
+                              </div>
+                              <button
+                                type="button"
+                                disabled={!canModify}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setForm((prev) => ({ ...prev, themeId: theme.id }));
+                                }}
+                                className={`rounded px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                                  selected
+                                    ? 'bg-[#EAF3FA] text-[#2878B5]'
+                                    : 'border border-[#DCE3EC] text-[#263445] hover:bg-[#EAF3FA]'
+                                }`}
+                              >
+                                {selected ? 'Active' : 'Apply Theme'}
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Sub-tab 2: Typography & Fonts */}
+              {appearanceSubTab === 'typography' && (
+                <div className="flex-1 min-h-0 flex flex-col">
+                  {/* Category Filter Pills & Custom Specimen Input */}
+                  <div className="shrink-0 border-b border-[#DCE3EC] bg-[#FAFBFD] p-3 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                        <span className="text-[11px] font-semibold text-[#5A6B7F] uppercase tracking-wider mr-1">
+                          Font Style:
+                        </span>
+                        {[
+                          'All',
+                          'Geometric Sans',
+                          'Neo-Grotesque',
+                          'Humanist',
+                          'Contemporary Studio',
+                          'High-Density',
+                        ].map((cat) => (
+                          <button
+                            key={cat}
+                            type="button"
+                            onClick={() => setFontCategoryFilter(cat)}
+                            className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                              fontCategoryFilter === cat
+                                ? 'bg-[#173B57] text-white shadow-xs'
+                                : 'bg-white border border-[#DCE3EC] text-[#5A6B7F] hover:bg-[#EAF3FA] hover:text-[#173B57]'
+                            }`}
+                          >
+                            {cat}
+                          </button>
+                        ))}
+                      </div>
+                      <span className="text-[11px] text-[#5A6B7F]">
+                        Active Font: <strong className="text-[#173B57]">{getFontPreset(form.fontId).name}</strong>
+                      </span>
+                    </div>
+
+                    {/* Custom Specimen Tester */}
+                    <div className="flex items-center gap-2 pt-1">
+                      <div className="relative flex-1">
+                        <input
+                          type="text"
+                          value={customFontSample}
+                          onChange={(e) => setCustomFontSample(e.target.value)}
+                          placeholder="Type custom text to preview across all 12 fonts (e.g. ThreadLine Retail · Linen Oxford Shirt ₹1,850.00)..."
+                          className="w-full rounded-lg border border-[#DCE3EC] bg-white px-3 py-1.5 text-xs text-[#263445] placeholder-[#94A3B8] focus:border-[#2878B5] focus:outline-none"
+                        />
+                      </div>
+                      {customFontSample && (
+                        <button
+                          type="button"
+                          onClick={() => setCustomFontSample('')}
+                          className="rounded-lg border border-[#DCE3EC] bg-white px-2.5 py-1.5 text-xs font-medium text-[#5A6B7F] hover:bg-[#F5F7FA]"
+                        >
+                          Clear Specimen
+                        </button>
+                      )}
+                      <div className="hidden sm:flex items-center gap-1 text-[11px] text-[#5A6B7F]">
+                        <span>Try:</span>
+                        <button
+                          type="button"
+                          onClick={() => setCustomFontSample('ThreadLine Retail Boutique')}
+                          className="rounded border border-[#DCE3EC] bg-white px-1.5 py-0.5 text-[10px] hover:bg-[#EAF3FA]"
+                        >
+                          Store Brand
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setCustomFontSample('QTY 3 · NET TOTAL ₹4,850.00')}
+                          className="rounded border border-[#DCE3EC] bg-white px-1.5 py-0.5 text-[10px] hover:bg-[#EAF3FA]"
+                        >
+                          POS Price
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Fonts Grid */}
+                  <div className="flex-1 min-h-0 overflow-y-auto p-4 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5 content-start">
+                    {FONT_PRESETS.filter(
+                      (font) =>
+                        fontCategoryFilter === 'All' || font.category === fontCategoryFilter
+                    ).map((font) => {
+                      const selected = form.fontId === font.id;
+                      return (
+                        <div
+                          key={font.id}
+                          onClick={() => {
+                            if (canModify) {
+                              setForm((prev) => ({ ...prev, fontId: font.id }));
+                            }
+                          }}
+                          className={`rounded-xl border p-4 transition-all flex flex-col justify-between gap-3 cursor-pointer ${
+                            selected
+                              ? 'border-[#2878B5] ring-2 ring-[#2878B5]/25 bg-white shadow-sm'
+                              : 'border-[#DCE3EC] bg-white hover:border-[#2878B5]/60 hover:shadow-xs'
+                          }`}
+                        >
+                          {/* Font Header */}
+                          <div>
+                            <div className="flex items-start justify-between gap-2">
+                              <div>
+                                <div className="flex items-center gap-1.5">
+                                  <h4
+                                    className="text-sm font-bold text-[#173B57]"
+                                    style={{ fontFamily: font.fontFamily }}
+                                  >
+                                    {font.name}
+                                  </h4>
+                                  <span className="rounded px-1.5 py-0.5 text-[9px] font-medium bg-[#F0F4F8] text-[#5A6B7F]">
+                                    {font.category}
+                                  </span>
+                                </div>
+                                <p className="text-[10px] text-[#8C9AA8] mt-0.5">
+                                  {font.designer}
+                                </p>
+                              </div>
+                              {selected && (
+                                <span className="inline-flex items-center gap-1 rounded-md bg-[#2878B5] px-2 py-0.5 text-[10px] font-bold text-white shrink-0">
+                                  <Check className="h-3 w-3" />
+                                  <span>Selected</span>
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-[11px] text-[#5A6B7F] leading-snug mt-1.5">
+                              {font.description}
+                            </p>
+                          </div>
+
+                          {/* Live Specimen Preview Box */}
+                          <div
+                            className="rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-3 space-y-2 select-text"
+                            style={{ fontFamily: font.fontFamily }}
+                          >
+                            {/* Headline Specimen */}
+                            <div className="text-base font-bold text-[#0F172A] leading-tight">
+                              {customFontSample || font.sampleHeadline}
+                            </div>
+
+                            {/* Alphabet & Number Specimen */}
+                            <div className="text-xs text-[#475569] tracking-wide font-medium">
+                              ABCDEFGHIJKLMNOPQRSTUVWXYZ
+                              <br />
+                              abcdefghijklmnopqrstuvwxyz 0123456789
+                              <span className="text-[#94A3B8] ml-2">₹ $ € % &amp; #</span>
+                            </div>
+
+                            {/* Retail POS snippet specimen */}
+                            <div className="pt-1.5 border-t border-[#E2E8F0] flex items-center justify-between text-[11px]">
+                              <span className="font-medium text-[#1E293B]">
+                                {font.sampleBody}
+                              </span>
+                              <span className="shrink-0 font-bold text-[#2878B5] font-mono ml-2">
+                                ₹1,850.00
+                              </span>
+                            </div>
+                          </div>
+
+                          {/* Metadata & Apply Button */}
+                          <div className="pt-2 border-t border-[#EEF2F6] flex items-center justify-between gap-2">
+                            <div className="text-[10px] text-[#5A6B7F] truncate" title={font.bestFor}>
+                              <strong className="text-[#173B57]">Best for:</strong> {font.bestFor}
+                            </div>
+                            <button
+                              type="button"
+                              disabled={!canModify}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setForm((prev) => ({ ...prev, fontId: font.id }));
+                              }}
+                              className={`rounded px-2.5 py-1 text-[11px] font-semibold shrink-0 transition-colors ${
+                                selected
+                                  ? 'bg-[#EAF3FA] text-[#2878B5]'
+                                  : 'border border-[#DCE3EC] text-[#263445] hover:bg-[#EAF3FA]'
+                              }`}
+                            >
+                              {selected ? 'Active' : 'Apply Font'}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Sub-tab 3: Live Store Sandbox */}
+              {appearanceSubTab === 'preview' && (
+                <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-4">
+                  {/* Quick Switcher Controls */}
+                  <div className="rounded-xl border border-[#DCE3EC] bg-white p-3.5 flex flex-wrap items-center justify-between gap-3 shadow-xs">
+                    <div className="flex flex-wrap items-center gap-3">
+                      <div className="flex items-center gap-2">
+                        <label className="text-xs font-semibold text-[#173B57]">Theme:</label>
+                        <select
+                          value={form.themeId}
+                          onChange={(e) =>
+                            setForm((prev) => ({ ...prev, themeId: e.target.value as any }))
+                          }
+                          className="rounded-lg border border-[#DCE3EC] bg-[#F5F7FA] px-2.5 py-1 text-xs font-medium text-[#263445] focus:outline-none"
+                        >
+                          {THEME_PRESETS.map((t) => (
+                            <option key={t.id} value={t.id}>
+                              {t.name} ({t.category})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <label className="text-xs font-semibold text-[#173B57]">Typography:</label>
+                        <select
+                          value={form.fontId}
+                          onChange={(e) =>
+                            setForm((prev) => ({ ...prev, fontId: e.target.value as any }))
+                          }
+                          className="rounded-lg border border-[#DCE3EC] bg-[#F5F7FA] px-2.5 py-1 text-xs font-medium text-[#263445] focus:outline-none"
+                        >
+                          {FONT_PRESETS.map((f) => (
+                            <option key={f.id} value={f.id}>
+                              {f.name} ({f.category})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="text-xs text-[#5A6B7F]">
+                      Simulating:{' '}
+                      <strong className="text-[#173B57]">{getThemePreset(form.themeId).name}</strong> +{' '}
+                      <strong className="text-[#173B57]">{getFontPreset(form.fontId).name}</strong>
+                    </div>
+                  </div>
+
+                  {/* Sandbox Preview: App Navigation Header */}
+                  <div className="rounded-xl border border-[#DCE3EC] bg-white overflow-hidden shadow-xs">
+                    <div className="border-b border-[#DCE3EC] bg-[#FAFBFD] px-3.5 py-2 flex items-center justify-between">
+                      <span className="text-xs font-bold text-[#173B57]">
+                        Simulation A: Global Navigation Header
+                      </span>
+                      <span className="text-[11px] text-[#5A6B7F]">
+                        Uses Primary &amp; Accent theme tokens
+                      </span>
+                    </div>
+                    <div
+                      className="px-4 py-2.5 flex items-center justify-between text-white"
+                      style={{ backgroundColor: getThemePreset(form.themeId).primary }}
+                    >
+                      <div className="flex items-center gap-3">
+                        <div
+                          className="h-8 w-8 rounded-lg flex items-center justify-center font-bold text-sm shadow-xs"
+                          style={{
+                            backgroundColor: getThemePreset(form.themeId).accent,
+                            color: '#ffffff',
+                          }}
+                        >
+                          TL
+                        </div>
+                        <div>
+                          <div className="text-sm font-bold tracking-tight">
+                            {form.shopName || 'ThreadLine Retail Studio'}
+                          </div>
+                          <div className="text-[10px] opacity-80">
+                            Counter 01 · POS Terminal Online
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span
+                          className="rounded-md px-2.5 py-1 text-xs font-semibold"
+                          style={{
+                            backgroundColor: getThemePreset(form.themeId).accent,
+                            color: '#ffffff',
+                          }}
+                        >
+                          Billing POS (F1)
+                        </span>
+                        <span className="rounded-md bg-white/10 px-2.5 py-1 text-xs font-medium text-white/90">
+                          Inventory (F2)
+                        </span>
+                        <span className="rounded-md bg-white/10 px-2.5 py-1 text-xs font-medium text-white/90">
+                          Reports (F7)
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Sandbox Preview: POS Checkout Cart Terminal */}
+                  <div className="rounded-xl border border-[#DCE3EC] bg-white overflow-hidden shadow-xs">
+                    <div className="border-b border-[#DCE3EC] bg-[#FAFBFD] px-3.5 py-2 flex items-center justify-between">
+                      <span className="text-xs font-bold text-[#173B57]">
+                        Simulation B: POS Checkout Counter &amp; Line Items
+                      </span>
+                      <span className="text-[11px] text-[#5A6B7F]">
+                        Uses font-family, surface tints &amp; button accents
+                      </span>
+                    </div>
+
+                    <div className="p-4 grid grid-cols-1 lg:grid-cols-12 gap-4">
+                      {/* Left: Cart Items Table */}
+                      <div className="lg:col-span-8 space-y-3">
+                        <div className="rounded-lg border border-[#DCE3EC] overflow-hidden">
+                          <table className="w-full text-left text-xs">
+                            <thead
+                              style={{
+                                backgroundColor: getThemePreset(form.themeId).surfaceTint,
+                                color: getThemePreset(form.themeId).primary,
+                              }}
+                            >
+                              <tr className="border-b border-[#DCE3EC]">
+                                <th className="px-3 py-2 font-bold">Item Description</th>
+                                <th className="px-3 py-2 font-bold text-center">HSN</th>
+                                <th className="px-3 py-2 font-bold text-center">Qty</th>
+                                <th className="px-3 py-2 font-bold text-right">Price</th>
+                                <th className="px-3 py-2 font-bold text-right">Line Total</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-[#E2E8F0]">
+                              <tr>
+                                <td className="px-3 py-2 font-semibold text-[#1E293B]">
+                                  Pure Linen Oxford Shirt · Navy / 42
+                                </td>
+                                <td className="px-3 py-2 text-center text-[#64748B] font-mono">6205</td>
+                                <td className="px-3 py-2 text-center font-bold">1</td>
+                                <td className="px-3 py-2 text-right font-mono">₹1,850.00</td>
+                                <td className="px-3 py-2 text-right font-bold font-mono text-[#1E293B]">
+                                  ₹1,850.00
+                                </td>
+                              </tr>
+                              <tr>
+                                <td className="px-3 py-2 font-semibold text-[#1E293B]">
+                                  Cotton Chino Trouser · Khaki / 34
+                                </td>
+                                <td className="px-3 py-2 text-center text-[#64748B] font-mono">6203</td>
+                                <td className="px-3 py-2 text-center font-bold">2</td>
+                                <td className="px-3 py-2 text-right font-mono">₹1,200.00</td>
+                                <td className="px-3 py-2 text-right font-bold font-mono text-[#1E293B]">
+                                  ₹2,400.00
+                                </td>
+                              </tr>
+                            </tbody>
+                          </table>
+                        </div>
+
+                        <div className="flex items-center justify-between text-xs text-[#5A6B7F]">
+                          <span>Customer: <strong>Ananya Krishnan (+91 98401 12233)</strong></span>
+                          <span>Items in Cart: <strong>2 lines (3 pcs)</strong></span>
+                        </div>
+                      </div>
+
+                      {/* Right: Cart Summary Box */}
+                      <div
+                        className="lg:col-span-4 rounded-xl border p-4 space-y-3 flex flex-col justify-between"
+                        style={{
+                          backgroundColor: getThemePreset(form.themeId).bg,
+                          borderColor: getThemePreset(form.themeId).border,
+                        }}
+                      >
+                        <div className="space-y-1.5 text-xs">
+                          <div className="flex justify-between text-[#64748B]">
+                            <span>Subtotal:</span>
+                            <span className="font-mono">₹4,250.00</span>
+                          </div>
+                          <div className="flex justify-between text-[#64748B]">
+                            <span>CGST (2.5%):</span>
+                            <span className="font-mono">₹106.25</span>
+                          </div>
+                          <div className="flex justify-between text-[#64748B]">
+                            <span>SGST (2.5%):</span>
+                            <span className="font-mono">₹106.25</span>
+                          </div>
+                          <div className="border-t border-[#DCE3EC] pt-2 flex justify-between text-sm font-bold text-[#0F172A]">
+                            <span>Total Payable:</span>
+                            <span
+                              className="font-mono text-base"
+                              style={{ color: getThemePreset(form.themeId).accent }}
+                            >
+                              ₹4,462.50
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="pt-2 space-y-1.5">
+                          <button
+                            type="button"
+                            className="w-full rounded-lg py-2 text-xs font-bold text-white shadow-xs"
+                            style={{ backgroundColor: getThemePreset(form.themeId).accent }}
+                          >
+                            Complete Checkout (F12)
+                          </button>
+                          <div className="grid grid-cols-2 gap-1.5">
+                            <button
+                              type="button"
+                              className="rounded-lg border border-[#DCE3EC] bg-white py-1.5 text-xs font-semibold text-[#1E293B]"
+                            >
+                              UPI / QR
+                            </button>
+                            <button
+                              type="button"
+                              className="rounded-lg border border-[#DCE3EC] bg-white py-1.5 text-xs font-semibold text-[#1E293B]"
+                            >
+                              Cash
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Bottom Sticky Action Bar */}
               {canModify && (
-                <div className="shrink-0 border-t border-[#DCE3EC] bg-[#F5F7FA] px-4 py-2.5 flex items-center justify-between">
-                  <span className="text-[11px] text-[#5A6B7F]">
-                    Previewing live across the app. Click Update to save this theme permanently.
-                  </span>
-                  <button
-                    type="button"
-                    disabled={saving}
-                    onClick={() => persistSettings('Application theme updated globally.')}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#2878B5] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#1f6397] disabled:opacity-60"
-                  >
-                    <Sparkles className="h-3.5 w-3.5" />
-                    <span>{saving ? 'Applying...' : 'Update Theme'}</span>
-                  </button>
+                <div className="shrink-0 border-t border-[#DCE3EC] bg-[#F5F7FA] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2 text-xs">
+                    <span className="text-[#5A6B7F]">Current Selection:</span>
+                    <span className="rounded-md bg-white border border-[#DCE3EC] px-2 py-0.5 font-bold text-[#173B57]">
+                      {getThemePreset(form.themeId).name}
+                    </span>
+                    <span className="text-[#8C9AA8]">+</span>
+                    <span className="rounded-md bg-white border border-[#DCE3EC] px-2 py-0.5 font-bold text-[#173B57]">
+                      {getFontPreset(form.fontId).name}
+                    </span>
+                    {(form.themeId !== settings.themeId || form.fontId !== settings.fontId) && (
+                      <span className="text-[11px] text-amber-700 font-semibold ml-1">
+                        (Unsaved changes active)
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    {(form.themeId !== settings.themeId || form.fontId !== settings.fontId) && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setForm((prev) => ({
+                            ...prev,
+                            themeId: settings.themeId,
+                            fontId: settings.fontId,
+                          }))
+                        }
+                        className="rounded-lg border border-[#DCE3EC] bg-white px-3 py-1.5 text-xs font-semibold text-[#5A6B7F] hover:bg-[#EAF3FA]"
+                      >
+                        Reset to Saved
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={() =>
+                        persistSettings('Application theme and typography updated globally across all pages.')
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#2878B5] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#1f6397] disabled:opacity-60 shadow-xs"
+                    >
+                      <Sparkles className="h-3.5 w-3.5" />
+                      <span>{saving ? 'Applying Globally...' : 'Apply & Save Appearance'}</span>
+                    </button>
+                  </div>
                 </div>
               )}
             </div>

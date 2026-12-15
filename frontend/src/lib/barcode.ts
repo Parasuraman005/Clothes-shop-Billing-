@@ -13,7 +13,7 @@ const CODE128_PATTERNS: string[] = [
   '114131', '311141', '411131', '211412', '211214', '211232', '2331112',
 ];
 
-export interface BarcodeBars {
+interface BarcodeBars {
   bars: Array<{ x: number; width: number }>;
   totalWidth: number;
   encodedText: string;

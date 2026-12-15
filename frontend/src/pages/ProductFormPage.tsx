@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { ArrowLeft, FolderPlus, Percent, Sparkles, Tag, X } from 'lucide-react';
+import { GST_RATE_OPTIONS } from '../../../shared/settingsDefaults.ts';
 import { apiService } from '../lib/api.ts';
 import { formatCurrency } from '../lib/format.ts';
 import type { GstRateOption, Product, ProductCategory, StoreSettings } from '../types.ts';
@@ -12,16 +13,6 @@ interface ProductFormPageProps {
   onSaved: () => void;
   onCancel: () => void;
 }
-
-const GST_OPTIONS: Array<{ value: GstRateOption; label: string }> = [
-  { value: '0', label: '0%' },
-  { value: '5', label: '5%' },
-  { value: '6', label: '6%' },
-  { value: '12', label: '12%' },
-  { value: '18', label: '18%' },
-  { value: '24', label: '24%' },
-  { value: 'Exempted', label: 'Exempted' },
-];
 
 const SIZE_PRESETS = ['XS', 'S', 'M', 'L', 'XL', 'XXL', '28', '30', '32', '34', '36', 'Free Size'];
 const COLOUR_PRESETS = [
@@ -473,7 +464,7 @@ export function ProductFormPage({
                       onChange={(e) => setGstRate(e.target.value as GstRateOption)}
                       className="w-full rounded-lg border border-[#DCE3EC] bg-white px-2.5 py-1.5 text-xs text-[#263445] focus:border-[#2878B5] focus:outline-none"
                     >
-                      {GST_OPTIONS.map((opt) => (
+                      {GST_RATE_OPTIONS.map((opt) => (
                         <option key={opt.value} value={opt.value}>
                           {opt.label}
                         </option>

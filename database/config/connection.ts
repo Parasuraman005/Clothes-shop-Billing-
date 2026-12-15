@@ -14,5 +14,22 @@ if (!fs.existsSync(dbDir)) {
 
 export const db = new Database(DB_PATH);
 
+// Production-tuned SQLite pragmas for concurrency, integrity, and read/write speed
 db.pragma('journal_mode = WAL');
 db.pragma('foreign_keys = ON');
+db.pragma('busy_timeout = 5000');
+db.pragma('synchronous = NORMAL');
+db.pragma('cache_size = -16000');
+db.pragma('temp_store = MEMORY');
+
+export function checkDatabaseHealth(): boolean {
+  const row = db.prepare('SELECT 1 AS ok').get() as { ok: number } | undefined;
+  return Boolean(row && row.ok === 1);
+}
+
+export function closeDatabase(): void {
+  if (db.open) {
+    db.pragma('wal_checkpoint(TRUNCATE)');
+    db.close();
+  }
+}

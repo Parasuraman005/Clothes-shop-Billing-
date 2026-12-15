@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Minus, Plus, Printer, Search, Trash2 } from 'lucide-react';
+import { Minus, Plus, Printer, RefreshCw, Search, Trash2 } from 'lucide-react';
 import { apiService } from '../lib/api.ts';
 import { encodeCode128B } from '../lib/barcode.ts';
 import { formatCurrency } from '../lib/format.ts';
 import { hasPermission } from '../lib/permissions.ts';
+import { usePrintQueue } from '../lib/printQueue.tsx';
 import type { AuthUser, Product, StoreSettings } from '../types.ts';
 
 interface BarcodesPageProps {
@@ -47,10 +48,17 @@ export function BarcodesPage({ token, user, settings }: BarcodesPageProps) {
 
   const sym = settings.currencySymbol;
   const canPrint = hasPermission(user, 'printBarcodes');
+  const { enqueueLabelPrint, devices, jobs, retryJob } = usePrintQueue();
   const labelPrinterCfg = settings.printerConfig?.labelPrinter;
   const defaultLabelCopies = Math.max(1, Math.min(100, labelPrinterCfg?.copiesPerLabel ?? 2));
   const showShopNameOnLabel = labelPrinterCfg?.showShopNameOnLabel !== false;
   const showPriceOnLabel = labelPrinterCfg?.showPriceOnLabel !== false;
+  const activeLabelDevice = devices.find(
+    (d) =>
+      d.id === labelPrinterCfg?.deviceId ||
+      d.name.toLowerCase() === (labelPrinterCfg?.printerName || '').toLowerCase()
+  );
+  const latestLabelJob = jobs.find((j) => j.kind === 'label');
 
   useEffect(() => {
     async function load() {
@@ -144,15 +152,51 @@ export function BarcodesPage({ token, user, settings }: BarcodesPageProps) {
         </div>
 
         {canPrint && (
-          <button
-            type="button"
-            onClick={() => window.print()}
-            disabled={expandedLabels.length === 0}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[#2878B5] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#1f6397] transition-colors disabled:opacity-50 whitespace-nowrap shrink-0 self-start sm:self-auto shadow-xs"
-          >
-            <Printer className="h-3.5 w-3.5" />
-            <span>Print {expandedLabels.length} Barcode Labels</span>
-          </button>
+          <div className="flex items-center gap-2 self-start sm:self-auto">
+            {latestLabelJob && (
+              <span
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium ${
+                  latestLabelJob.status === 'failed'
+                    ? 'border-red-200 bg-red-50 text-red-700'
+                    : latestLabelJob.status === 'completed'
+                      ? 'border-green-200 bg-green-50 text-green-700'
+                      : 'border-[#C7DFF2] bg-[#EAF3FA] text-[#173B57]'
+                }`}
+              >
+                <span>
+                  {latestLabelJob.status === 'printing'
+                    ? 'Printing labels...'
+                    : latestLabelJob.status === 'completed'
+                      ? `Sent via ${latestLabelJob.transportUsed}`
+                      : latestLabelJob.errorMessage || 'Label print failed'}
+                </span>
+                {latestLabelJob.status === 'failed' && (
+                  <button
+                    type="button"
+                    onClick={() => retryJob(latestLabelJob.id)}
+                    className="inline-flex items-center gap-0.5 font-semibold underline"
+                  >
+                    <RefreshCw className="h-3 w-3" />
+                    Retry
+                  </button>
+                )}
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() =>
+                void enqueueLabelPrint(queue, settings, {
+                  title: `${expandedLabels.length} Garment Barcode Label(s)`,
+                  allowBrowserFallback: true,
+                })
+              }
+              disabled={expandedLabels.length === 0}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#2878B5] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#1f6397] transition-colors disabled:opacity-50 whitespace-nowrap shrink-0 shadow-xs"
+            >
+              <Printer className="h-3.5 w-3.5" />
+              <span>Print {expandedLabels.length} Barcode Labels</span>
+            </button>
+          </div>
         )}
       </div>
 
@@ -269,7 +313,7 @@ export function BarcodesPage({ token, user, settings }: BarcodesPageProps) {
               <h3 className="text-xs font-bold text-[#173B57]">Label Sheet Preview (Code 128B)</h3>
               {labelPrinterCfg && (
                 <div className="text-[10px] text-[#5A6B7F]">
-                  Printer: {labelPrinterCfg.printerName} · {labelPrinterCfg.labelType}
+                  Printer: {labelPrinterCfg.printerName} ({activeLabelDevice?.status || 'Ready'}) · {labelPrinterCfg.labelType} · {labelPrinterCfg.barcodeFormat || 'System Sheet'}
                 </div>
               )}
             </div>

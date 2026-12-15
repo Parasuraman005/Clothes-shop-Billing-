@@ -1,37 +1,52 @@
 import { getLocalTodayISO } from '../../shared/dateUtils.ts';
+import { getGstPercent, normalizeGstRate } from '../../shared/settingsDefaults.ts';
 import type { GstRateOption, InvoiceItem, InvoicePaymentStatus, SupplierInvoice } from '../../shared/types.ts';
 import { db } from '../config/connection.ts';
 import { logAudit } from './auditQueries.ts';
 import { verifySalesRepresentativeInDb, type PasswordVerifier } from './salesRepQueries.ts';
 
-const VALID_GST_RATES: GstRateOption[] = ['0', '5', '6', '12', '18', '24', 'Exempted'];
-
-function normalizeGstRate(raw: unknown): GstRateOption {
-  const s = String(raw ?? '0').trim();
-  return VALID_GST_RATES.includes(s as GstRateOption) ? (s as GstRateOption) : '0';
-}
-
-function gstPercent(gstRate: GstRateOption): number {
-  if (gstRate === 'Exempted') return 0;
-  const n = Number(gstRate);
-  return Number.isFinite(n) && n >= 0 ? n : 0;
+function mapInvoiceItemRow(r: Record<string, unknown>): InvoiceItem {
+  return {
+    id: Number(r.id),
+    productId: r.product_id !== null && r.product_id !== undefined ? Number(r.product_id) : null,
+    barcode: String(r.barcode),
+    productName: String(r.product_name),
+    quantity: Number(r.quantity),
+    unitCost: Number(r.unit_cost),
+    sellingRate: Number(r.selling_rate || 0),
+    gstRate: normalizeGstRate(r.gst_rate, '0'),
+    lineTotal: Number(r.line_total),
+  };
 }
 
 function getInvoiceItems(invoiceId: number): InvoiceItem[] {
   const rows = db
     .prepare('SELECT * FROM invoice_items WHERE invoice_id = ? ORDER BY id ASC')
     .all(invoiceId) as Record<string, unknown>[];
-  return rows.map((r) => ({
-    id: Number(r.id),
-    productId: r.product_id !== null ? Number(r.product_id) : null,
-    barcode: String(r.barcode),
-    productName: String(r.product_name),
-    quantity: Number(r.quantity),
-    unitCost: Number(r.unit_cost),
-    sellingRate: Number(r.selling_rate || 0),
-    gstRate: normalizeGstRate(r.gst_rate),
-    lineTotal: Number(r.line_total),
-  }));
+  return rows.map(mapInvoiceItemRow);
+}
+
+// Batched item loader to prevent N+1 queries on invoice lists
+function getInvoiceItemsByInvoiceIds(invoiceIds: number[]): Map<number, InvoiceItem[]> {
+  const map = new Map<number, InvoiceItem[]>();
+  if (invoiceIds.length === 0) return map;
+
+  const placeholders = invoiceIds.map(() => '?').join(', ');
+  const rows = db
+    .prepare(`SELECT * FROM invoice_items WHERE invoice_id IN (${placeholders}) ORDER BY invoice_id ASC, id ASC`)
+    .all(...invoiceIds) as Record<string, unknown>[];
+
+  for (const row of rows) {
+    const invId = Number(row.invoice_id);
+    const list = map.get(invId);
+    const mapped = mapInvoiceItemRow(row);
+    if (list) {
+      list.push(mapped);
+    } else {
+      map.set(invId, [mapped]);
+    }
+  }
+  return map;
 }
 
 function mapInvoiceRow(row: Record<string, unknown>, items: InvoiceItem[]): SupplierInvoice {
@@ -55,12 +70,62 @@ function mapInvoiceRow(row: Record<string, unknown>, items: InvoiceItem[]): Supp
   };
 }
 
-export function listInvoices(): SupplierInvoice[] {
-  const rows = db.prepare('SELECT * FROM invoices ORDER BY invoice_date DESC, id DESC').all() as Record<string, unknown>[];
-  return rows.map((row) => mapInvoiceRow(row, getInvoiceItems(Number(row.id))));
+export function listInvoices(options?: {
+  date?: string;
+  status?: InvoicePaymentStatus;
+  limit?: number;
+  offset?: number;
+}): SupplierInvoice[] {
+  const clauses: string[] = [];
+  const params: unknown[] = [];
+
+  if (options?.date && options.date.trim()) {
+    clauses.push('invoice_date = ?');
+    params.push(options.date.trim());
+  }
+  if (options?.status) {
+    clauses.push('payment_status = ?');
+    params.push(options.status);
+  }
+
+  const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+  let rows: Record<string, unknown>[];
+
+  if (options?.limit && options.limit > 0) {
+    const safeLimit = Math.max(1, Math.min(500, Math.round(options.limit)));
+    const safeOffset = Math.max(0, Math.round(options.offset || 0));
+    rows = db
+      .prepare(`SELECT * FROM invoices ${whereSql} ORDER BY invoice_date DESC, id DESC LIMIT ? OFFSET ?`)
+      .all(...params, safeLimit, safeOffset) as Record<string, unknown>[];
+  } else {
+    rows = db
+      .prepare(`SELECT * FROM invoices ${whereSql} ORDER BY invoice_date DESC, id DESC`)
+      .all(...params) as Record<string, unknown>[];
+  }
+
+  const itemsByInvoiceId = getInvoiceItemsByInvoiceIds(rows.map((r) => Number(r.id)));
+  return rows.map((row) => mapInvoiceRow(row, itemsByInvoiceId.get(Number(row.id)) || []));
 }
 
-function getInvoiceById(id: number): SupplierInvoice | null {
+export function countInvoices(options?: { date?: string; status?: InvoicePaymentStatus }): number {
+  const clauses: string[] = [];
+  const params: unknown[] = [];
+
+  if (options?.date && options.date.trim()) {
+    clauses.push('invoice_date = ?');
+    params.push(options.date.trim());
+  }
+  if (options?.status) {
+    clauses.push('payment_status = ?');
+    params.push(options.status);
+  }
+
+  const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+  const row = db.prepare(`SELECT COUNT(*) AS cnt FROM invoices ${whereSql}`).get(...params) as { cnt: number };
+  return row.cnt;
+}
+
+export function getInvoiceById(id: number): SupplierInvoice | null {
   const row = db.prepare('SELECT * FROM invoices WHERE id = ?').get(id) as Record<string, unknown> | undefined;
   return row ? mapInvoiceRow(row, getInvoiceItems(id)) : null;
 }
@@ -93,6 +158,7 @@ export function createInvoiceTransaction(
     salesRepKey?: string | null;
     salesRepId?: number | null;
     salesRepPassword: string;
+    idempotencyKey?: string | null;
     items: Array<{
       productId: number | null;
       barcode: string;
@@ -107,6 +173,20 @@ export function createInvoiceTransaction(
   verifyPassword: PasswordVerifier
 ): SupplierInvoice {
   return db.transaction(() => {
+    const cleanIdempotencyKey =
+      typeof input.idempotencyKey === 'string' && input.idempotencyKey.trim().length > 0
+        ? input.idempotencyKey.trim().slice(0, 128)
+        : null;
+
+    if (cleanIdempotencyKey) {
+      const existingRow = db
+        .prepare('SELECT id FROM invoices WHERE idempotency_key = ?')
+        .get(cleanIdempotencyKey) as { id: number } | undefined;
+      if (existingRow) {
+        return getInvoiceById(existingRow.id)!;
+      }
+    }
+
     if (!input.items || input.items.length === 0) {
       throw new Error('Invoice must include at least one item.');
     }
@@ -121,15 +201,31 @@ export function createInvoiceTransaction(
     const now = new Date().toISOString();
     let calculatedTotal = 0;
     const processedItems: InvoiceItem[] = input.items.map((item) => {
-      const qty = Math.max(1, Math.round(Number(item.quantity)));
-      const unitCost = Math.max(0, Number(item.unitCost));
+      const qty = Math.round(Number(item.quantity));
+      if (!Number.isFinite(qty) || qty < 1) {
+        throw new Error(`Invalid quantity for invoice item "${item.productName || item.barcode}".`);
+      }
+      const unitCost = Number(item.unitCost);
+      if (!Number.isFinite(unitCost) || unitCost < 0) {
+        throw new Error(`Invalid unit cost for invoice item "${item.productName || item.barcode}".`);
+      }
       const sellingRate = Math.max(0, Number(item.sellingRate || 0));
-      const gstRate = normalizeGstRate(item.gstRate ?? '0');
-      const pct = gstPercent(gstRate);
+      const gstRate = normalizeGstRate(item.gstRate ?? '0', '0');
+      const pct = getGstPercent(gstRate);
       const lineTotal = Number((qty * unitCost * (1 + pct / 100)).toFixed(2));
       calculatedTotal += lineTotal;
+
+      let validProductId: number | null =
+        item.productId !== null && item.productId !== undefined ? Number(item.productId) : null;
+      if (validProductId !== null) {
+        const exists = db.prepare('SELECT id FROM products WHERE id = ?').get(validProductId);
+        if (!exists) {
+          validProductId = null;
+        }
+      }
+
       return {
-        productId: item.productId,
+        productId: validProductId,
         barcode: item.barcode.trim(),
         productName: item.productName.trim(),
         quantity: qty,
@@ -166,8 +262,8 @@ export function createInvoiceTransaction(
       INSERT INTO invoices (
         invoice_number, grn_number, invoice_date, supplier_name, supplier_phone,
         total_value, entered_total_value, paid_amount, payment_status, notes,
-        authorized_rep_name, created_by, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        authorized_rep_name, idempotency_key, created_by, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       input.invoiceNumber.trim(),
       grnNumber,
@@ -180,6 +276,7 @@ export function createInvoiceTransaction(
       input.paymentStatus,
       input.notes.trim(),
       rep.fullName,
+      cleanIdempotencyKey,
       actorName,
       now
     );
@@ -228,6 +325,44 @@ export function createInvoiceTransaction(
   })();
 }
 
+export function updateInvoiceDetails(
+  invoiceId: number,
+  input: {
+    supplierName: string;
+    supplierPhone: string;
+    invoiceDate?: string;
+    notes: string;
+  },
+  actorId: number,
+  actorName: string
+): SupplierInvoice {
+  return db.transaction(() => {
+    const existing = getInvoiceById(invoiceId);
+    if (!existing) throw new Error('Invoice not found.');
+
+    const cleanSupplier = input.supplierName.trim();
+    if (!cleanSupplier) {
+      throw new Error('Supplier name is required.');
+    }
+
+    db.prepare(`
+      UPDATE invoices SET supplier_name = ?, supplier_phone = ?, invoice_date = ?, notes = ? WHERE id = ?
+    `).run(
+      cleanSupplier,
+      input.supplierPhone.trim(),
+      input.invoiceDate?.trim() || existing.invoiceDate,
+      input.notes.trim(),
+      invoiceId
+    );
+
+    logAudit('INVOICE_UPDATED', 'invoice', existing.invoiceNumber, actorId, actorName, {
+      supplierName: cleanSupplier,
+    });
+
+    return getInvoiceById(invoiceId)!;
+  })();
+}
+
 export function payInvoiceTransaction(
   invoiceId: number,
   amountPaidNow: number,
@@ -242,7 +377,7 @@ export function payInvoiceTransaction(
     }
 
     const increment = Math.max(0, Number(amountPaidNow));
-    if (increment <= 0) {
+    if (!Number.isFinite(increment) || increment <= 0) {
       throw new Error('Payment amount must be greater than zero.');
     }
 
@@ -266,12 +401,14 @@ export function payInvoiceTransaction(
 }
 
 export function deleteInvoice(invoiceId: number, actorId: number, actorName: string): void {
-  const existing = getInvoiceById(invoiceId);
-  if (!existing) throw new Error('Invoice not found.');
-  db.prepare('DELETE FROM invoices WHERE id = ?').run(invoiceId);
-  logAudit('INVOICE_DELETED', 'invoice', existing.invoiceNumber, actorId, actorName, {
-    grnNumber: existing.grnNumber,
-    supplierName: existing.supplierName,
-    totalValue: existing.totalValue,
-  });
+  db.transaction(() => {
+    const existing = getInvoiceById(invoiceId);
+    if (!existing) throw new Error('Invoice not found.');
+    db.prepare('DELETE FROM invoices WHERE id = ?').run(invoiceId);
+    logAudit('INVOICE_DELETED', 'invoice', existing.invoiceNumber, actorId, actorName, {
+      grnNumber: existing.grnNumber,
+      supplierName: existing.supplierName,
+      totalValue: existing.totalValue,
+    });
+  })();
 }

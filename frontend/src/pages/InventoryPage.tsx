@@ -5,6 +5,7 @@ import {
   Edit3,
   Eye,
   Plus,
+  Printer,
   Search,
   Trash2,
   X,
@@ -13,6 +14,7 @@ import {
 import { apiService } from '../lib/api.ts';
 import { formatCurrency, formatDateDDMMYYYY, formatTimeFromISO } from '../lib/format.ts';
 import { hasPermission } from '../lib/permissions.ts';
+import { usePrintQueue } from '../lib/printQueue.tsx';
 import type { AuthUser, Product, StoreSettings } from '../types.ts';
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
 import { ProductFormPage } from './ProductFormPage.tsx';
@@ -43,6 +45,9 @@ export function InventoryPage({ token, user, settings, onInventoryChanged }: Inv
   const canAdd = hasPermission(user, 'addProducts');
   const canEdit = hasPermission(user, 'editProducts');
   const canDelete = hasPermission(user, 'deleteProducts');
+  const canPrintBarcodes = hasPermission(user, 'printBarcodes');
+  const { enqueueLabelPrint } = usePrintQueue();
+  const [labelNotice, setLabelNotice] = useState('');
 
   async function loadProducts() {
     setLoading(true);
@@ -435,14 +440,56 @@ export function InventoryPage({ token, user, settings, onInventoryChanged }: Inv
                 </div>
               </div>
             </div>
-            <div className="border-t border-[#DCE3EC] bg-[#F5F7FA] px-6 py-3.5 flex justify-end">
-              <button
-                type="button"
-                onClick={() => setViewingProduct(null)}
-                className="rounded-lg border border-[#DCE3EC] bg-white px-4 py-2 text-sm font-medium text-[#263445] hover:bg-[#EAF3FA]"
-              >
-                Close
-              </button>
+            <div className="border-t border-[#DCE3EC] bg-[#F5F7FA] px-6 py-3.5 flex items-center justify-between gap-2">
+              <div className="text-xs text-[#2878B5] font-medium truncate">
+                {labelNotice}
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                {canPrintBarcodes && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const copies = settings.printerConfig?.labelPrinter?.copiesPerLabel ?? 1;
+                      const job = await enqueueLabelPrint(
+                        [
+                          {
+                            barcode: viewingProduct.barcode,
+                            name: viewingProduct.name,
+                            size: viewingProduct.size,
+                            colour: viewingProduct.colour,
+                            price: viewingProduct.sellingPrice,
+                            copies,
+                          },
+                        ],
+                        settings,
+                        {
+                          title: `Label: ${viewingProduct.name}`,
+                          allowBrowserFallback: false,
+                        }
+                      );
+                      setLabelNotice(
+                        job.status === 'completed'
+                          ? `Sent ${copies} label(s) to ${job.printerName}.`
+                          : job.errorMessage || 'Hardware printer unavailable; use Barcode Studio for browser print.'
+                      );
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#2878B5] bg-[#EAF3FA] px-3.5 py-2 text-xs font-semibold text-[#173B57] hover:bg-[#d8eaf8]"
+                  >
+                    <Printer className="h-3.5 w-3.5 text-[#2878B5]" />
+                    <span>Print Label</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLabelNotice('');
+                    setViewingProduct(null);
+                  }}
+                  className="rounded-lg border border-[#DCE3EC] bg-white px-4 py-2 text-sm font-medium text-[#263445] hover:bg-[#EAF3FA]"
+                >
+                  Close
+                </button>
+              </div>
             </div>
           </div>
         </div>

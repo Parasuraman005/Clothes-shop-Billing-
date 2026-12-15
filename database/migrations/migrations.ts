@@ -97,6 +97,7 @@ export function runMigrations(db: Database.Database): void {
     ['website_url', `TEXT NOT NULL DEFAULT ''`],
     ['logo_data_url', `TEXT NOT NULL DEFAULT ''`],
     ['theme_id', `TEXT NOT NULL DEFAULT 'navy_retail'`],
+    ['font_id', `TEXT NOT NULL DEFAULT 'plus_jakarta_sans'`],
     ['printer_config_json', `TEXT NOT NULL DEFAULT '{}'`],
     ['receipt_config_json', `TEXT NOT NULL DEFAULT '{}'`],
     ['page_config_json', `TEXT NOT NULL DEFAULT '{}'`],
@@ -162,4 +163,39 @@ export function runMigrations(db: Database.Database): void {
       idx += 1;
     }
   }
+
+  // Idempotency keys for duplicate transaction protection on existing DBs
+  if (!billCols.has('idempotency_key')) {
+    db.exec(`ALTER TABLE bills ADD COLUMN idempotency_key TEXT DEFAULT NULL`);
+  }
+  if (!invCols.has('idempotency_key')) {
+    db.exec(`ALTER TABLE invoices ADD COLUMN idempotency_key TEXT DEFAULT NULL`);
+  }
+
+  // Performance B-tree indexes across hot query paths and foreign keys
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_users_role_active ON users(role, is_active);
+    CREATE INDEX IF NOT EXISTS idx_sales_reps_active ON sales_representatives(is_active);
+    CREATE INDEX IF NOT EXISTS idx_customers_phone ON customers(phone);
+    CREATE INDEX IF NOT EXISTS idx_customers_name ON customers(name COLLATE NOCASE);
+    CREATE INDEX IF NOT EXISTS idx_products_code ON products(product_code);
+    CREATE INDEX IF NOT EXISTS idx_products_category ON products(category);
+    CREATE INDEX IF NOT EXISTS idx_products_qty ON products(available_qty);
+    CREATE INDEX IF NOT EXISTS idx_bills_date ON bills(bill_date);
+    CREATE INDEX IF NOT EXISTS idx_bills_customer_id ON bills(customer_id);
+    CREATE INDEX IF NOT EXISTS idx_bills_payment_mode ON bills(payment_mode);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_bills_idempotency ON bills(idempotency_key) WHERE idempotency_key IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_bill_items_bill_id ON bill_items(bill_id);
+    CREATE INDEX IF NOT EXISTS idx_bill_items_product_id ON bill_items(product_id);
+    CREATE INDEX IF NOT EXISTS idx_invoices_date ON invoices(invoice_date);
+    CREATE INDEX IF NOT EXISTS idx_invoices_status ON invoices(payment_status);
+    CREATE INDEX IF NOT EXISTS idx_invoices_grn ON invoices(grn_number);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_invoices_idempotency ON invoices(idempotency_key) WHERE idempotency_key IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_invoice_items_invoice_id ON invoice_items(invoice_id);
+    CREATE INDEX IF NOT EXISTS idx_invoice_items_product_id ON invoice_items(product_id);
+    CREATE INDEX IF NOT EXISTS idx_audit_logs_entity ON audit_logs(entity_type, entity_id);
+    CREATE INDEX IF NOT EXISTS idx_audit_logs_created_at ON audit_logs(created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_temp_api_keys_user ON temp_api_keys(user_id, revoked);
+    CREATE INDEX IF NOT EXISTS idx_temp_api_keys_expires ON temp_api_keys(expires_at);
+  `);
 }

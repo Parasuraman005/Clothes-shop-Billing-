@@ -10,12 +10,14 @@ export function getDashboardSummary(): DashboardSummary {
   const salesRow = db
     .prepare(`SELECT COALESCE(SUM(total_amount), 0) AS total, COUNT(*) AS cnt FROM bills WHERE bill_date = ?`)
     .get(today) as { total: number; cnt: number };
-  const prodRow = db
-    .prepare(`SELECT COUNT(*) AS cnt FROM products`)
-    .get() as { cnt: number };
-  const lowStockRow = db
-    .prepare(`SELECT COUNT(*) AS cnt FROM products WHERE available_qty <= ?`)
-    .get(settings.lowStockThreshold) as { cnt: number };
+  const productStats = db
+    .prepare(`
+      SELECT
+        COUNT(*) AS total_products,
+        COALESCE(SUM(CASE WHEN available_qty <= ? THEN 1 ELSE 0 END), 0) AS low_stock_count
+      FROM products
+    `)
+    .get(settings.lowStockThreshold) as { total_products: number; low_stock_count: number };
   const invRow = db
     .prepare(`SELECT COUNT(*) AS cnt FROM invoices WHERE payment_status IN ('pending', 'partial')`)
     .get() as { cnt: number };
@@ -26,8 +28,8 @@ export function getDashboardSummary(): DashboardSummary {
   return {
     todaySalesTotal: Number(salesRow.total),
     todayBillsCount: Number(salesRow.cnt),
-    totalProducts: Number(prodRow.cnt),
-    lowStockCount: Number(lowStockRow.cnt),
+    totalProducts: Number(productStats.total_products),
+    lowStockCount: Number(productStats.low_stock_count),
     pendingInvoicesCount: Number(invRow.cnt),
     activeStaffCount: Number(staffRow.cnt),
   };
@@ -36,34 +38,51 @@ export function getDashboardSummary(): DashboardSummary {
 export function getReportsData(dateFrom: string, dateTo: string): ReportsData {
   const settings = getSettings();
 
-  const billsInRange = db
-    .prepare(`SELECT * FROM bills WHERE bill_date >= ? AND bill_date <= ? ORDER BY bill_date ASC`)
-    .all(dateFrom, dateTo) as Record<string, unknown>[];
+  const totalsRow = db
+    .prepare(`
+      SELECT
+        COUNT(*) AS total_bills,
+        COALESCE(SUM(total_amount), 0) AS total_revenue
+      FROM bills
+      WHERE bill_date >= ? AND bill_date <= ?
+    `)
+    .get(dateFrom, dateTo) as { total_bills: number; total_revenue: number };
 
-  let totalRevenue = 0;
+  const paymentRows = db
+    .prepare(`
+      SELECT payment_mode, COALESCE(SUM(total_amount), 0) AS total
+      FROM bills
+      WHERE bill_date >= ? AND bill_date <= ?
+      GROUP BY payment_mode
+    `)
+    .all(dateFrom, dateTo) as Array<{ payment_mode: PaymentMode; total: number }>;
+
   const paymentBreakdown = { Cash: 0, UPI: 0, Card: 0 };
-  const dailyMap = new Map<string, { revenue: number; bills: number }>();
-  const repMap = new Map<string, { billsCount: number; totalRevenue: number }>();
-
-  for (const b of billsInRange) {
-    const amt = Number(b.total_amount);
-    const mode = b.payment_mode as PaymentMode;
-    const date = String(b.bill_date);
-    const repName = String(b.sales_rep_name);
-
-    totalRevenue += amt;
-    paymentBreakdown[mode] = Number(((paymentBreakdown[mode] || 0) + amt).toFixed(2));
-
-    const dEntry = dailyMap.get(date) || { revenue: 0, bills: 0 };
-    dEntry.revenue = Number((dEntry.revenue + amt).toFixed(2));
-    dEntry.bills += 1;
-    dailyMap.set(date, dEntry);
-
-    const rEntry = repMap.get(repName) || { billsCount: 0, totalRevenue: 0 };
-    rEntry.billsCount += 1;
-    rEntry.totalRevenue = Number((rEntry.totalRevenue + amt).toFixed(2));
-    repMap.set(repName, rEntry);
+  for (const row of paymentRows) {
+    if (row.payment_mode in paymentBreakdown) {
+      paymentBreakdown[row.payment_mode] = Number(Number(row.total).toFixed(2));
+    }
   }
+
+  const dailyRows = db
+    .prepare(`
+      SELECT bill_date, COALESCE(SUM(total_amount), 0) AS revenue, COUNT(*) AS bills
+      FROM bills
+      WHERE bill_date >= ? AND bill_date <= ?
+      GROUP BY bill_date
+      ORDER BY bill_date ASC
+    `)
+    .all(dateFrom, dateTo) as Array<{ bill_date: string; revenue: number; bills: number }>;
+
+  const repRows = db
+    .prepare(`
+      SELECT sales_rep_name, COUNT(*) AS bills_count, COALESCE(SUM(total_amount), 0) AS total_revenue
+      FROM bills
+      WHERE bill_date >= ? AND bill_date <= ?
+      GROUP BY sales_rep_name
+      ORDER BY total_revenue DESC
+    `)
+    .all(dateFrom, dateTo) as Array<{ sales_rep_name: string; bills_count: number; total_revenue: number }>;
 
   const itemsSoldRow = db
     .prepare(`
@@ -102,19 +121,12 @@ export function getReportsData(dateFrom: string, dateTo: string): ReportsData {
         COUNT(*) AS total_skus,
         COALESCE(SUM(available_qty), 0) AS total_units,
         COALESCE(SUM(available_qty * purchase_price), 0) AS purchase_val,
-        COALESCE(SUM(available_qty * selling_price), 0) AS retail_val
+        COALESCE(SUM(available_qty * selling_price), 0) AS retail_val,
+        COALESCE(SUM(CASE WHEN available_qty > 0 AND available_qty <= ? THEN 1 ELSE 0 END), 0) AS low_stock_cnt,
+        COALESCE(SUM(CASE WHEN available_qty = 0 THEN 1 ELSE 0 END), 0) AS out_of_stock_cnt
       FROM products
     `)
-    .get() as Record<string, unknown>;
-
-  const lowStockCount = (
-    db
-      .prepare('SELECT COUNT(*) AS cnt FROM products WHERE available_qty > 0 AND available_qty <= ?')
-      .get(settings.lowStockThreshold) as { cnt: number }
-  ).cnt;
-  const outOfStockCount = (
-    db.prepare('SELECT COUNT(*) AS cnt FROM products WHERE available_qty = 0').get() as { cnt: number }
-  ).cnt;
+    .get(settings.lowStockThreshold) as Record<string, unknown>;
 
   const payablesRow = db
     .prepare(`
@@ -126,26 +138,27 @@ export function getReportsData(dateFrom: string, dateTo: string): ReportsData {
     `)
     .get() as Record<string, unknown>;
 
+  const totalRevenue = Number(Number(totalsRow.total_revenue).toFixed(2));
+  const totalBills = Number(totalsRow.total_bills);
+
   return {
     dateFrom,
     dateTo,
-    totalRevenue: Number(totalRevenue.toFixed(2)),
-    totalBills: billsInRange.length,
-    averageBillValue: billsInRange.length > 0 ? Number((totalRevenue / billsInRange.length).toFixed(2)) : 0,
+    totalRevenue,
+    totalBills,
+    averageBillValue: totalBills > 0 ? Number((totalRevenue / totalBills).toFixed(2)) : 0,
     totalItemsSold: Number(itemsSoldRow.qty),
     paymentBreakdown,
-    dailySales: Array.from(dailyMap.entries()).map(([date, data]) => ({
-      date,
-      revenue: data.revenue,
-      bills: data.bills,
+    dailySales: dailyRows.map((d) => ({
+      date: String(d.bill_date),
+      revenue: Number(Number(d.revenue).toFixed(2)),
+      bills: Number(d.bills),
     })),
-    salesByRep: Array.from(repMap.entries())
-      .map(([salesRepName, data]) => ({
-        salesRepName,
-        billsCount: data.billsCount,
-        totalRevenue: data.totalRevenue,
-      }))
-      .sort((a, b) => b.totalRevenue - a.totalRevenue),
+    salesByRep: repRows.map((r) => ({
+      salesRepName: String(r.sales_rep_name),
+      billsCount: Number(r.bills_count),
+      totalRevenue: Number(Number(r.total_revenue).toFixed(2)),
+    })),
     topProducts: topProductsRows.map((r) => ({
       productName: String(r.product_name),
       barcode: String(r.barcode),
@@ -163,8 +176,8 @@ export function getReportsData(dateFrom: string, dateTo: string): ReportsData {
       totalUnits: Number(valuationRow.total_units),
       totalPurchaseValue: Number(valuationRow.purchase_val),
       totalRetailValue: Number(valuationRow.retail_val),
-      lowStockCount,
-      outOfStockCount,
+      lowStockCount: Number(valuationRow.low_stock_cnt),
+      outOfStockCount: Number(valuationRow.out_of_stock_cnt),
     },
     payablesSummary: {
       totalInvoices: Number(payablesRow.total_invoices),

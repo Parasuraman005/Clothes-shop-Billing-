@@ -28,7 +28,7 @@ export function timingSafeStringMatch(a: string, b: string): boolean {
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
-export interface TokenPayload {
+interface TokenPayload {
   uid: number;
   username: string;
   role: UserRole;

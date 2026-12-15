@@ -5,10 +5,12 @@ import {
   DEFAULT_RECEIPT_CONFIG,
   DEFAULT_SHORTCUTS,
   DEFAULT_STORE_SETTINGS,
+  VALID_FONT_IDS,
   VALID_THEME_IDS,
 } from '../../shared/settingsDefaults.ts';
 import type {
   DashboardCardConfig,
+  FontId,
   ModuleKey,
   PageConfig,
   PrinterConfig,
@@ -113,19 +115,49 @@ function normalizePrinterConfig(raw: Partial<PrinterConfig> | null | undefined):
   };
   billing.paperWidth = billing.paperWidth === '58mm' ? '58mm' : '80mm';
   billing.copies = Math.max(1, Math.min(5, Math.round(Number(billing.copies) || 1)));
-  label.copiesPerLabel = Math.max(1, Math.min(20, Math.round(Number(label.copiesPerLabel) || 1)));
+  billing.autoCut = billing.autoCut ?? true;
+  billing.escPosEnabled = billing.escPosEnabled ?? true;
+  billing.printDensity =
+    billing.printDensity === 'light' || billing.printDensity === 'dark'
+      ? billing.printDensity
+      : 'normal';
+  billing.marginPreset =
+    billing.marginPreset === 'normal' || billing.marginPreset === 'wide'
+      ? billing.marginPreset
+      : 'compact';
 
-  const savedPrinters = Array.isArray(raw?.savedPrinters) && raw.savedPrinters.length > 0
-    ? raw.savedPrinters
-        .filter((p) => p && typeof p.id === 'string' && typeof p.name === 'string')
-        .map((p) => ({
-          id: p.id,
-          name: p.name.trim(),
-          connectionType: p.connectionType,
-          role: p.role,
-          addressOrPort: p.addressOrPort || '',
-        }))
-    : DEFAULT_PRINTER_CONFIG.savedPrinters;
+  label.copiesPerLabel = Math.max(1, Math.min(20, Math.round(Number(label.copiesPerLabel) || 1)));
+  label.barcodeFormat =
+    label.barcodeFormat === 'TSPL' ||
+    label.barcodeFormat === 'ZPL' ||
+    label.barcodeFormat === 'ESC/POS'
+      ? label.barcodeFormat
+      : 'System Sheet';
+  label.printDensity =
+    label.printDensity === 'light' || label.printDensity === 'dark'
+      ? label.printDensity
+      : 'normal';
+  label.marginPreset =
+    label.marginPreset === 'normal' || label.marginPreset === 'wide'
+      ? label.marginPreset
+      : 'compact';
+
+  const savedPrinters =
+    Array.isArray(raw?.savedPrinters) && raw.savedPrinters.length > 0
+      ? raw.savedPrinters
+          .filter((p) => p && typeof p.id === 'string' && typeof p.name === 'string')
+          .map((p) => ({
+            id: p.id,
+            name: p.name.trim(),
+            model: typeof p.model === 'string' ? p.model.trim() : undefined,
+            connectionType: p.connectionType,
+            role: p.role,
+            addressOrPort: p.addressOrPort || '',
+            host: typeof p.host === 'string' ? p.host.trim() : undefined,
+            port: typeof p.port === 'number' && Number.isFinite(p.port) ? p.port : undefined,
+            queueName: typeof p.queueName === 'string' ? p.queueName.trim() : undefined,
+          }))
+      : DEFAULT_PRINTER_CONFIG.savedPrinters;
 
   return {
     billingPrinter: billing,
@@ -240,6 +272,8 @@ export function getSettings(): StoreSettings {
 
   const themeRaw = String(row.theme_id || 'navy_retail') as ThemeId;
   const themeId: ThemeId = VALID_THEME_IDS.includes(themeRaw) ? themeRaw : 'navy_retail';
+  const fontRaw = String(row.font_id || 'plus_jakarta_sans') as FontId;
+  const fontId: FontId = VALID_FONT_IDS.includes(fontRaw) ? fontRaw : 'plus_jakarta_sans';
   const printerConfig = normalizePrinterConfig(safeParseJson<Partial<PrinterConfig>>(row.printer_config_json, {}));
   const receiptConfig = normalizeReceiptConfig(safeParseJson<Partial<ReceiptConfig>>(row.receipt_config_json, {}));
   const pageConfig = normalizePageConfig(safeParseJson<Partial<PageConfig>>(row.page_config_json, {}));
@@ -265,6 +299,7 @@ export function getSettings(): StoreSettings {
     receiptFooter: String(row.receipt_footer || ''),
     lowStockThreshold: Number(row.low_stock_threshold ?? 5),
     themeId,
+    fontId,
     printerConfig,
     receiptConfig,
     pageConfig,
@@ -314,6 +349,8 @@ export function updateSettings(
 
   const themeId: ThemeId =
     input.themeId && VALID_THEME_IDS.includes(input.themeId) ? input.themeId : current.themeId;
+  const fontId: FontId =
+    input.fontId && VALID_FONT_IDS.includes(input.fontId) ? input.fontId : current.fontId;
 
   const printerConfig = normalizePrinterConfig(input.printerConfig ?? current.printerConfig);
   const printerWidth =
@@ -344,6 +381,7 @@ export function updateSettings(
         receipt_footer = ?,
         low_stock_threshold = ?,
         theme_id = ?,
+        font_id = ?,
         printer_config_json = ?,
         receipt_config_json = ?,
         page_config_json = ?,
@@ -365,6 +403,7 @@ export function updateSettings(
       receiptFooter,
       lowStockThreshold,
       themeId,
+      fontId,
       JSON.stringify(printerConfig),
       JSON.stringify(receiptConfig),
       JSON.stringify(pageConfig),
@@ -374,6 +413,7 @@ export function updateSettings(
     logAudit('SETTINGS_UPDATED', 'settings', '1', actorId, actorName, {
       shopName,
       themeId,
+      fontId,
       printerWidth,
       defaultLandingPage: pageConfig.defaultLandingPage,
     });

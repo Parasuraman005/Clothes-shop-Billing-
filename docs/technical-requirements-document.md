@@ -32,16 +32,13 @@ The system runs on a monolithic Node.js + Express server (`server.ts`) that moun
 | **Cryptography** | Node.js built-in `crypto` | Node `22.x` stdlib | Salted `scryptSync` password hashing, `timingSafeEqual` checks, and HMAC-SHA256 Bearer tokens |
 | **Environment Loader** | `dotenv` | `^17.2.3` | Loads environment configuration into `process.env` |
 
-### 2.2 Installed Dependencies Not Currently Invoked in Runtime Flows
+### 2.2 Internal Build Tooling Dependencies
 
-The following packages exist in `package.json` from the base project template and are available for future expansion without additional installation:
+Unused template dependencies (`@google/genai`, `motion`, `autoprefixer`) have been removed from `package.json`. Only Vite's internal bundling devDependency remains:
 
-| Package | Version | Status | Potential Future Use |
+| Package | Version | Status | Purpose |
 | :--- | :--- | :--- | :--- |
-| `@google/genai` | `^2.4.0` | Installed, unused | Future AI-assisted inventory demand forecasting or garment catalog description generation |
-| `motion` | `^12.23.24` | Installed, unused | Future micro-interaction and modal transition choreography |
-| `autoprefixer` | `^10.4.21` | DevDependency | CSS vendor prefixing support |
-| `esbuild` | `^0.25.0` | DevDependency | Bundling utility (used internally by Vite) |
+| `esbuild` | `^0.25.0` | DevDependency | Bundling utility (used internally by Vite / `tsx`) |
 
 ### 2.3 Proposed Future Technology Additions
 
@@ -49,8 +46,7 @@ The following packages exist in `package.json` from the base project template an
 | :--- | :--- | :--- |
 | **Multi-Store Cloud Sync** | PostgreSQL (Cloud SQL) or Firestore | Required if expanding from single-store local SQLite to multi-branch synchronized retail stores |
 | **Automated Test Suite** | Vitest + Supertest + Playwright | Unit tests for billing/tax math, API integration tests, and end-to-end UI regression tests |
-| **Direct ESC/POS Hardware Bridge** | WebUSB / WebSerial or QZ Tray | Silent thermal receipt printing without browser print dialog confirmation |
-| **Rate Limiting & HTTP Security Headers** | `express-rate-limit` & `helmet` | Brute-force protection on `/api/auth/login` and hardened CSP headers |
+| **Rate Limiting & HTTP Security Headers** | `express-rate-limit` & `helmet` | Additional external proxy hardening (app already includes custom sliding-window limiter & security headers) |
 
 ---
 
@@ -100,7 +96,7 @@ flowchart LR
 ### Architectural Characteristics
 1. **Single-Origin Full-Stack Deployment:** Both frontend assets and backend `/api/*` endpoints are served from port `3000`, eliminating cross-origin (CORS) complexity and preflight latency.
 2. **Synchronous Transactional Consistency:** `better-sqlite3` executes multi-step operations (such as POS checkout stock deduction + bill creation + audit logging) inside atomic `db.transaction(...)` blocks, preventing partial writes or race conditions.
-3. **Zero External Runtime Dependencies for Barcodes & Printing:** Code 128B barcodes (`src/lib/barcode.ts`) and 80mm/58mm thermal receipts (`src/components/ThermalReceipt.tsx`) are rendered purely in the browser via vector SVG and CSS `@media print`.
+3. **Dual-Path Printing & Hardware Communication:** Supports direct ESC/POS (`58mm`/`80mm`, Code 128B barcodes, density, margins, auto-cut) and TSPL/ZPL/ESC-POS barcode label command generation (`shared/escpos.ts`), routed over OS spoolers (CUPS `lpstat`/`lp`, Windows `Get-Printer`/`Out-Printer`, Linux `/dev/usb/lp*`), raw LAN TCP (`9100`/`515`/`631`), browser WebUSB/WebSerial/Web Bluetooth, or CSS `@media print` System Print Dialog fallback—operating fully offline on local networks.
 
 ---
 
@@ -153,4 +149,4 @@ Defined in `/.env.example`:
 ### 8.3 Browser, Device & Hardware Compatibility
 - **Browsers:** Modern evergreen Chromium (Chrome, Edge), Firefox, and Safari supporting ES2022, CSS Grid/Flexbox, and Tailwind v4 (`@layer`, CSS custom properties).
 - **Devices:** Optimized for `1440px` desktop POS monitors and laptops, with responsive tablet (`768px+`) and mobile (`<640px`) layouts and horizontal-scroll tables.
-- **Hardware:** Compatible with USB/Bluetooth HID keyboard-wedge barcode scanners (via auto-focused search input + `Enter` key capture) and standard `80mm` or `58mm` thermal receipt printers via browser print drivers.
+- **Hardware:** Compatible with USB/Bluetooth HID keyboard-wedge barcode scanners (via auto-focused search input + `Enter` key capture), `80mm`/`58mm` ESC/POS thermal receipt printers, and TSPL/ZPL/ESC-POS barcode label printers connected via USB, LAN TCP (`9100`), Bluetooth BLE, OS Print Spoolers, or System Print Dialog.

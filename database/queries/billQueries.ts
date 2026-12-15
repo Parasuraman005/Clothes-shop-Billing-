@@ -29,17 +29,8 @@ function mapBillRow(row: Record<string, unknown>, items: BillItem[]): Bill {
   };
 }
 
-function getBillItems(billId: number): BillItem[] {
-  const rows = db
-    .prepare(`
-      SELECT bi.*, p.category AS joined_category, p.gst_rate AS joined_gst_rate
-      FROM bill_items bi
-      LEFT JOIN products p ON p.id = bi.product_id
-      WHERE bi.bill_id = ?
-      ORDER BY bi.id ASC
-    `)
-    .all(billId) as Record<string, unknown>[];
-  return rows.map((r) => ({
+function mapBillItemRow(r: Record<string, unknown>): BillItem {
+  return {
     id: Number(r.id),
     productId: Number(r.product_id || 0),
     barcode: String(r.barcode),
@@ -51,7 +42,49 @@ function getBillItems(billId: number): BillItem[] {
     rate: Number(r.rate),
     quantity: Number(r.quantity),
     amount: Number(r.amount),
-  }));
+  };
+}
+
+function getBillItems(billId: number): BillItem[] {
+  const rows = db
+    .prepare(`
+      SELECT bi.*, p.category AS joined_category, p.gst_rate AS joined_gst_rate
+      FROM bill_items bi
+      LEFT JOIN products p ON p.id = bi.product_id
+      WHERE bi.bill_id = ?
+      ORDER BY bi.id ASC
+    `)
+    .all(billId) as Record<string, unknown>[];
+  return rows.map(mapBillItemRow);
+}
+
+// Batched item loader to prevent N+1 queries on bill lists
+function getBillItemsByBillIds(billIds: number[]): Map<number, BillItem[]> {
+  const map = new Map<number, BillItem[]>();
+  if (billIds.length === 0) return map;
+
+  const placeholders = billIds.map(() => '?').join(', ');
+  const rows = db
+    .prepare(`
+      SELECT bi.*, p.category AS joined_category, p.gst_rate AS joined_gst_rate
+      FROM bill_items bi
+      LEFT JOIN products p ON p.id = bi.product_id
+      WHERE bi.bill_id IN (${placeholders})
+      ORDER BY bi.bill_id ASC, bi.id ASC
+    `)
+    .all(...billIds) as Record<string, unknown>[];
+
+  for (const row of rows) {
+    const bId = Number(row.bill_id);
+    const list = map.get(bId);
+    const mapped = mapBillItemRow(row);
+    if (list) {
+      list.push(mapped);
+    } else {
+      map.set(bId, [mapped]);
+    }
+  }
+  return map;
 }
 
 export function getBillById(id: number): Bill | null {
@@ -60,7 +93,12 @@ export function getBillById(id: number): Bill | null {
   return mapBillRow(row, getBillItems(id));
 }
 
-export function listBills(filters: { date?: string; search?: string }): Bill[] {
+export function listBills(filters: {
+  date?: string;
+  search?: string;
+  limit?: number;
+  offset?: number;
+}): Bill[] {
   const clauses: string[] = [];
   const params: unknown[] = [];
 
@@ -76,11 +114,42 @@ export function listBills(filters: { date?: string; search?: string }): Bill[] {
   }
 
   const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
-  const rows = db
-    .prepare(`SELECT * FROM bills ${whereSql} ORDER BY id DESC`)
-    .all(...params) as Record<string, unknown>[];
+  let rows: Record<string, unknown>[];
 
-  return rows.map((row) => mapBillRow(row, getBillItems(Number(row.id))));
+  if (filters.limit && filters.limit > 0) {
+    const safeLimit = Math.max(1, Math.min(500, Math.round(filters.limit)));
+    const safeOffset = Math.max(0, Math.round(filters.offset || 0));
+    rows = db
+      .prepare(`SELECT * FROM bills ${whereSql} ORDER BY id DESC LIMIT ? OFFSET ?`)
+      .all(...params, safeLimit, safeOffset) as Record<string, unknown>[];
+  } else {
+    rows = db
+      .prepare(`SELECT * FROM bills ${whereSql} ORDER BY id DESC`)
+      .all(...params) as Record<string, unknown>[];
+  }
+
+  const itemsByBillId = getBillItemsByBillIds(rows.map((r) => Number(r.id)));
+  return rows.map((row) => mapBillRow(row, itemsByBillId.get(Number(row.id)) || []));
+}
+
+export function countBills(filters: { date?: string; search?: string }): number {
+  const clauses: string[] = [];
+  const params: unknown[] = [];
+
+  if (filters.date && filters.date.trim().length > 0) {
+    clauses.push('bill_date = ?');
+    params.push(filters.date.trim());
+  }
+
+  if (filters.search && filters.search.trim().length > 0) {
+    const q = `%${filters.search.trim()}%`;
+    clauses.push('(customer_name LIKE ? OR bill_number LIKE ? OR customer_phone LIKE ? OR sales_rep_name LIKE ?)');
+    params.push(q, q, q, q);
+  }
+
+  const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+  const row = db.prepare(`SELECT COUNT(*) AS cnt FROM bills ${whereSql}`).get(...params) as { cnt: number };
+  return row.cnt;
 }
 
 export function processBillTransaction(
@@ -96,10 +165,25 @@ export function processBillTransaction(
     salesRepPassword: string;
     items: Array<{ productId: number; quantity: number }>;
     actorUsername: string;
+    idempotencyKey?: string | null;
   },
   verifyPassword: PasswordVerifier
 ): Bill {
   return db.transaction(() => {
+    const cleanIdempotencyKey =
+      typeof input.idempotencyKey === 'string' && input.idempotencyKey.trim().length > 0
+        ? input.idempotencyKey.trim().slice(0, 128)
+        : null;
+
+    if (cleanIdempotencyKey) {
+      const existingBillRow = db
+        .prepare('SELECT id FROM bills WHERE idempotency_key = ?')
+        .get(cleanIdempotencyKey) as { id: number } | undefined;
+      if (existingBillRow) {
+        return getBillById(existingBillRow.id)!;
+      }
+    }
+
     if (!input.items || input.items.length === 0) {
       throw new Error('Cannot process an empty bill.');
     }
@@ -122,11 +206,15 @@ export function processBillTransaction(
     // Merge duplicate productIds defensively
     const mergedMap = new Map<number, number>();
     for (const item of input.items) {
+      const pid = Math.round(Number(item.productId));
       const qty = Math.round(Number(item.quantity));
+      if (!Number.isInteger(pid) || pid <= 0) {
+        throw new Error('Invalid product referenced in bill.');
+      }
       if (!Number.isFinite(qty) || qty <= 0) {
         throw new Error('Item quantity must be at least 1.');
       }
-      mergedMap.set(item.productId, (mergedMap.get(item.productId) || 0) + qty);
+      mergedMap.set(pid, (mergedMap.get(pid) || 0) + qty);
     }
 
     const verifiedItems: BillItem[] = [];
@@ -161,7 +249,11 @@ export function processBillTransaction(
       });
     }
 
-    const discountAmount = Math.max(0, Math.min(subtotal, Number(input.discountAmount) || 0));
+    const rawDiscount = Number(input.discountAmount);
+    if (!Number.isFinite(rawDiscount) || rawDiscount < 0) {
+      throw new Error('Discount amount must be a non-negative number.');
+    }
+    const discountAmount = Math.max(0, Math.min(subtotal, rawDiscount));
     const taxableBase = Math.max(0, subtotal - discountAmount);
     const taxAmount = Number(((taxableBase * settings.taxRate) / 100).toFixed(2));
     const totalAmount = Number((taxableBase + taxAmount).toFixed(2));
@@ -185,8 +277,9 @@ export function processBillTransaction(
     const billResult = db.prepare(`
       INSERT INTO bills (
         bill_number, bill_date, bill_timestamp, customer_id, customer_name, customer_phone, customer_address,
-        subtotal, tax_amount, discount_amount, total_amount, payment_mode, sales_rep_id, sales_rep_name, created_by
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        subtotal, tax_amount, discount_amount, total_amount, payment_mode, sales_rep_id, sales_rep_name,
+        idempotency_key, created_by
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       billNumber,
       billDate,
@@ -202,6 +295,7 @@ export function processBillTransaction(
       input.paymentMode,
       rep.id,
       rep.fullName,
+      cleanIdempotencyKey,
       input.actorUsername
     );
 
@@ -283,20 +377,22 @@ export function updateBillDetails(
   actorId: number,
   actorName: string
 ): Bill {
-  const existing = getBillById(billId);
-  if (!existing) throw new Error('Bill record not found.');
+  return db.transaction(() => {
+    const existing = getBillById(billId);
+    if (!existing) throw new Error('Bill record not found.');
 
-  db.prepare(`
-    UPDATE bills SET customer_name = ?, customer_phone = ?, customer_address = ?, payment_mode = ?
-    WHERE id = ?
-  `).run(
-    input.customerName.trim() || 'Walk-in Customer',
-    input.customerPhone.trim(),
-    input.customerAddress.trim(),
-    input.paymentMode,
-    billId
-  );
+    db.prepare(`
+      UPDATE bills SET customer_name = ?, customer_phone = ?, customer_address = ?, payment_mode = ?
+      WHERE id = ?
+    `).run(
+      input.customerName.trim() || 'Walk-in Customer',
+      input.customerPhone.trim(),
+      input.customerAddress.trim(),
+      input.paymentMode,
+      billId
+    );
 
-  logAudit('BILL_UPDATED', 'bill', existing.billNumber, actorId, actorName, input);
-  return getBillById(billId)!;
+    logAudit('BILL_UPDATED', 'bill', existing.billNumber, actorId, actorName, input);
+    return getBillById(billId)!;
+  })();
 }

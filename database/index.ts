@@ -1,4 +1,4 @@
-import { db, DB_PATH } from './config/connection.ts';
+import { checkDatabaseHealth, closeDatabase, db, DB_PATH } from './config/connection.ts';
 import { ensureSchema } from './schema/schema.ts';
 import { runMigrations } from './migrations/migrations.ts';
 import { seedDefaultSettings } from './seeds/seed.ts';
@@ -8,7 +8,7 @@ ensureSchema(db);
 runMigrations(db);
 seedDefaultSettings(db);
 
-export { db, DB_PATH };
+export { checkDatabaseHealth, closeDatabase, db, DB_PATH };
 export * from './queries/auditQueries.ts';
 export * from './queries/settingsQueries.ts';
 export * from './queries/userQueries.ts';
@@ -19,3 +19,4 @@ export * from './queries/productQueries.ts';
 export * from './queries/billQueries.ts';
 export * from './queries/invoiceQueries.ts';
 export * from './queries/reportQueries.ts';
+export * from './queries/apiKeyQueries.ts';

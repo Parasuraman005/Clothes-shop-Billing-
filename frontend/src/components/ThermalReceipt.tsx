@@ -1,18 +1,14 @@
-import { Printer, X } from 'lucide-react';
-import { DEFAULT_RECEIPT_CONFIG } from '../../../shared/settingsDefaults.ts';
-import type { Bill, GstRateOption, StoreSettings } from '../types.ts';
+import { useState } from 'react';
+import { AlertCircle, CheckCircle2, Printer, RefreshCw, X } from 'lucide-react';
+import { DEFAULT_RECEIPT_CONFIG, getGstPercent } from '../../../shared/settingsDefaults.ts';
+import { usePrintQueue } from '../lib/printQueue.tsx';
+import type { Bill, StoreSettings } from '../types.ts';
 import { formatCurrency, formatDateDDMMYYYY, formatTimeFromISO } from '../lib/format.ts';
 
 interface ReceiptDocumentProps {
   bill: Bill;
   settings: StoreSettings;
   id?: string;
-}
-
-function parseGstPct(gstRate?: GstRateOption): number {
-  if (!gstRate || gstRate === 'Exempted') return 0;
-  const n = Number(gstRate);
-  return Number.isFinite(n) && n >= 0 ? n : 0;
 }
 
 export function ReceiptDocument({ bill, settings, id }: ReceiptDocumentProps) {
@@ -22,13 +18,19 @@ export function ReceiptDocument({ bill, settings, id }: ReceiptDocumentProps) {
   const sym = settings.currencySymbol;
   const paperWidth = settings.printerConfig?.billingPrinter?.paperWidth || settings.printerWidth || '80mm';
   const maxWidthClass = paperWidth === '58mm' ? 'max-w-[260px]' : 'max-w-[360px]';
+  const marginClass =
+    settings.printerConfig?.billingPrinter?.marginPreset === 'wide'
+      ? 'p-5'
+      : settings.printerConfig?.billingPrinter?.marginPreset === 'normal'
+        ? 'p-4'
+        : 'p-3';
 
   const phones = [settings.phone, settings.phone2].filter((p) => Boolean(p && p.trim()));
 
   return (
     <div
       id={id}
-      className={`w-full ${maxWidthClass} bg-white text-black p-4 border border-dashed border-[#CBD5E1] font-mono text-[11px] leading-snug`}
+      className={`w-full ${maxWidthClass} bg-white text-black ${marginClass} border border-dashed border-[#CBD5E1] font-mono text-[11px] leading-snug`}
     >
       <div className="text-center border-b border-dashed border-black pb-2 mb-2">
         {rc.showLogo && settings.logoDataUrl && (
@@ -104,7 +106,7 @@ export function ReceiptDocument({ bill, settings, id }: ReceiptDocumentProps) {
         </thead>
         <tbody>
           {bill.items.map((item, idx) => {
-            const pct = parseGstPct(item.gstRate);
+            const pct = getGstPercent(item.gstRate);
             const gstPortion =
               pct > 0 ? Number(((item.amount * pct) / (100 + pct)).toFixed(2)) : 0;
             return (
@@ -197,9 +199,32 @@ interface ThermalReceiptProps {
 }
 
 export function ThermalReceiptModal({ bill, settings, onClose }: ThermalReceiptProps) {
+  const { enqueueReceiptPrint, devices, jobs, retryJob } = usePrintQueue();
+  const [printingNow, setPrintingNow] = useState(false);
+
   if (!bill) return null;
 
-  const paperWidth = settings.printerConfig?.billingPrinter?.paperWidth || settings.printerWidth || '80mm';
+  const billingCfg = settings.printerConfig?.billingPrinter;
+  const paperWidth = billingCfg?.paperWidth || settings.printerWidth || '80mm';
+  const targetPrinter = devices.find(
+    (d) =>
+      d.id === billingCfg?.deviceId ||
+      d.name.toLowerCase() === (billingCfg?.printerName || '').toLowerCase()
+  );
+  const latestBillJob = jobs.find((j) => j.dedupeKey.startsWith(`bill:${bill.id}:`));
+
+  async function handlePrintClick() {
+    if (!bill) return;
+    setPrintingNow(true);
+    try {
+      await enqueueReceiptPrint(bill, settings, {
+        reason: 'reprint',
+        allowBrowserFallback: true,
+      });
+    } finally {
+      setPrintingNow(false);
+    }
+  }
 
   return (
     <div
@@ -208,11 +233,12 @@ export function ThermalReceiptModal({ bill, settings, onClose }: ThermalReceiptP
       aria-modal="true"
     >
       <div className="w-full max-w-lg rounded-xl bg-white border border-[#DCE3EC] shadow-2xl overflow-hidden">
-        <div className="flex items-center justify-between border-b border-[#DCE3EC] px-6 py-4 no-print">
+        <div className="flex items-center justify-between border-b border-[#DCE3EC] px-6 py-3.5 no-print">
           <div>
             <h3 className="text-base font-bold text-[#173B57]">Thermal Receipt Preview</h3>
             <p className="text-xs text-[#5A6B7F]">
-              {paperWidth} POS format · Bill {bill.billNumber}
+              {paperWidth} POS · {billingCfg?.printerName || 'System Print Queue'}
+              {targetPrinter ? ` (${targetPrinter.status})` : ''}
             </p>
           </div>
           <button
@@ -225,28 +251,76 @@ export function ThermalReceiptModal({ bill, settings, onClose }: ThermalReceiptP
           </button>
         </div>
 
-        <div className="max-h-[70vh] overflow-y-auto bg-[#F5F7FA] p-6 flex justify-center">
+        <div className="max-h-[64vh] overflow-y-auto bg-[#F5F7FA] p-6 flex justify-center">
           <ReceiptDocument bill={bill} settings={settings} id="thermal-print-area" />
         </div>
 
-        <div className="flex items-center justify-end gap-3 border-t border-[#DCE3EC] bg-white px-6 py-4 no-print">
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg border border-[#DCE3EC] bg-white px-4 py-2 text-sm font-medium text-[#263445] hover:bg-[#EAF3FA]/60 transition-colors whitespace-nowrap shrink-0"
+        {latestBillJob && (
+          <div
+            className={`px-6 py-2 text-xs flex items-center justify-between gap-2 border-t no-print ${
+              latestBillJob.status === 'failed'
+                ? 'bg-red-50 border-red-200 text-red-700'
+                : latestBillJob.status === 'completed'
+                  ? 'bg-green-50 border-green-200 text-green-700'
+                  : 'bg-[#EAF3FA] border-[#C7DFF2] text-[#173B57]'
+            }`}
           >
-            Close
-          </button>
+            <span className="flex items-center gap-1.5 truncate">
+              {latestBillJob.status === 'failed' ? (
+                <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+              ) : (
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+              )}
+              <span className="truncate">
+                {latestBillJob.status === 'printing'
+                  ? `Sending receipt to ${latestBillJob.printerName}...`
+                  : latestBillJob.status === 'completed'
+                    ? `Printed via ${latestBillJob.transportUsed || 'printer'} (${latestBillJob.copies} copy)`
+                    : latestBillJob.errorMessage || 'Hardware print failed'}
+              </span>
+            </span>
+            {latestBillJob.status === 'failed' && (
+              <button
+                type="button"
+                onClick={() => retryJob(latestBillJob.id)}
+                className="inline-flex items-center gap-1 rounded border border-red-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-red-700 hover:bg-red-100 shrink-0"
+              >
+                <RefreshCw className="h-3 w-3" />
+                <span>Retry</span>
+              </button>
+            )}
+          </div>
+        )}
+
+        <div className="flex items-center justify-between gap-2 border-t border-[#DCE3EC] bg-white px-6 py-3.5 no-print">
           <button
             type="button"
             onClick={() => window.print()}
-            className="inline-flex items-center gap-2 rounded-lg bg-[#2878B5] px-4 py-2 text-sm font-semibold text-white hover:bg-[#1f6397] transition-colors whitespace-nowrap shrink-0"
+            className="rounded-lg border border-[#DCE3EC] bg-white px-3 py-2 text-xs font-medium text-[#5A6B7F] hover:bg-[#EAF3FA] hover:text-[#173B57] transition-colors whitespace-nowrap"
           >
-            <Printer className="h-4 w-4" />
-            Print Thermal Receipt
+            System Dialog
           </button>
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-lg border border-[#DCE3EC] bg-white px-4 py-2 text-sm font-medium text-[#263445] hover:bg-[#EAF3FA]/60 transition-colors whitespace-nowrap shrink-0"
+            >
+              Close
+            </button>
+            <button
+              type="button"
+              disabled={printingNow}
+              onClick={handlePrintClick}
+              className="inline-flex items-center gap-2 rounded-lg bg-[#2878B5] px-4 py-2 text-sm font-semibold text-white hover:bg-[#1f6397] transition-colors disabled:opacity-60 whitespace-nowrap shrink-0"
+            >
+              <Printer className="h-4 w-4" />
+              <span>{printingNow ? 'Sending...' : 'Print Thermal Receipt'}</span>
+            </button>
+          </div>
         </div>
       </div>
     </div>
   );
 }
+

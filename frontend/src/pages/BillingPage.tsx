@@ -15,9 +15,10 @@ import {
   UserSearch,
   X,
 } from 'lucide-react';
-import { apiService } from '../lib/api.ts';
+import { apiService, generateIdempotencyKey } from '../lib/api.ts';
 import { formatCurrency, formatDateDDMMYYYY } from '../lib/format.ts';
 import { hasPermission } from '../lib/permissions.ts';
+import { usePrintQueue } from '../lib/printQueue.tsx';
 import type {
   AuthUser,
   Bill,
@@ -31,7 +32,7 @@ import { ThermalReceiptModal } from '../components/ThermalReceipt.tsx';
 
 export type BillingTabId = 1 | 2 | 3 | 4 | 5;
 
-export interface CartRow {
+interface CartRow {
   product: Product;
   quantity: number;
 }
@@ -118,6 +119,7 @@ export function BillingPage({
   // Payment Modal
   const [paymentModalOpen, setPaymentModalOpen] = useState(false);
   const [selectedRepKey, setSelectedRepKey] = useState<string>(`user:${user.id}`);
+  const checkoutIdempotencyKeyRef = useRef<string | null>(null);
   const [repPassword, setRepPassword] = useState('');
   const [showRepPassword, setShowRepPassword] = useState(false);
   const [processing, setProcessing] = useState(false);
@@ -134,6 +136,7 @@ export function BillingPage({
   const sym = settings.currencySymbol;
   const canCreateBills = hasPermission(user, 'createBills');
   const canApplyDiscounts = hasPermission(user, 'applyDiscounts');
+  const { enqueueReceiptPrint } = usePrintQueue();
 
   function patchCurrentTab(updater: (prev: BillingTabDraft) => BillingTabDraft) {
     onUpdateTab(activeTabId, updater);
@@ -377,6 +380,7 @@ export function BillingPage({
     }
     setRepPassword('');
     setShowRepPassword(false);
+    checkoutIdempotencyKeyRef.current = generateIdempotencyKey('bill');
     setPaymentModalOpen(true);
   }
 
@@ -389,31 +393,37 @@ export function BillingPage({
 
     setProcessing(true);
     try {
-      const res = await apiService.bills.create(token, {
-        customerId,
-        customerName: customerName.trim() || 'Walk-in Customer',
-        customerPhone: customerPhone.trim(),
-        customerAddress: customerAddress.trim(),
-        paymentMode,
-        discountAmount: canApplyDiscounts ? parsedDiscount : 0,
-        salesRepKey: selectedRepKey === 'auto' ? null : selectedRepKey,
-        salesRepId: null,
-        salesRepPassword: repPassword,
-        items: cart.map((row) => ({
-          productId: row.product.id,
-          quantity: row.quantity,
-        })),
-      });
+      const res = await apiService.bills.create(
+        token,
+        {
+          customerId,
+          customerName: customerName.trim() || 'Walk-in Customer',
+          customerPhone: customerPhone.trim(),
+          customerAddress: customerAddress.trim(),
+          paymentMode,
+          discountAmount: canApplyDiscounts ? parsedDiscount : 0,
+          salesRepKey: selectedRepKey === 'auto' ? null : selectedRepKey,
+          salesRepId: null,
+          salesRepPassword: repPassword,
+          items: cart.map((row) => ({
+            productId: row.product.id,
+            quantity: row.quantity,
+          })),
+        },
+        checkoutIdempotencyKeyRef.current || undefined
+      );
 
+      checkoutIdempotencyKeyRef.current = null;
       setPaymentModalOpen(false);
       setCompletedBill(res.bill);
       clearTabCart(activeTabId);
       await loadBillingData();
       onBillCompleted(res.bill.billDate);
       if (settings.printerConfig?.billingPrinter?.autoPrintOnCheckout) {
-        window.setTimeout(() => {
-          window.print();
-        }, 250);
+        void enqueueReceiptPrint(res.bill, settings, {
+          reason: 'auto',
+          allowBrowserFallback: true,
+        });
       }
     } catch (err) {
       setModalError(err instanceof Error ? err.message : 'Transaction failed.');
@@ -423,25 +433,25 @@ export function BillingPage({
   }
 
   return (
-    <div className="h-full flex flex-col gap-2">
+    <div className="h-full flex flex-col gap-1.5">
       {/* Compact Page Header */}
-      <div className="bg-white rounded-xl border border-[#DCE3EC] px-4 py-1.5 flex items-center justify-between gap-3 shrink-0">
-        <div className="flex items-baseline gap-3">
-          <h2 className="text-base font-bold text-[#173B57]">Point of Sale Billing</h2>
-          <span className="text-xs font-mono font-semibold text-[#2878B5]">
+      <div className="bg-white rounded-xl border border-[#DCE3EC] px-3 py-1 flex items-center justify-between gap-2 shrink-0">
+        <div className="flex items-baseline gap-2.5 min-w-0">
+          <h2 className="text-sm font-bold text-[#173B57] whitespace-nowrap">Point of Sale Billing</h2>
+          <span className="text-[11px] font-mono font-semibold text-[#2878B5] whitespace-nowrap">
             {formatDateDDMMYYYY(todayISO)}
           </span>
-          <span className="hidden sm:inline text-xs text-[#5A6B7F]">
-            Active Cart Tab #{activeTabId} · Scan barcode or search by product name, ID, or rate
+          <span className="hidden md:inline text-[11px] text-[#5A6B7F] truncate">
+            Tab #{activeTabId} · Scan barcode or search by name, ID, or rate
           </span>
         </div>
         {(cart.length > 0 || customerName || customerPhone || customerAddress) && (
           <button
             type="button"
             onClick={() => clearTabCart(activeTabId)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 py-1 text-xs font-medium text-red-600 hover:bg-red-50 transition-colors"
+            className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-white px-2.5 py-0.5 text-[11px] font-medium text-red-600 hover:bg-red-50 transition-colors shrink-0"
           >
-            <Trash2 className="h-3.5 w-3.5" />
+            <Trash2 className="h-3 w-3" />
             <span>Delete Cart #{activeTabId}</span>
           </button>
         )}
@@ -450,19 +460,19 @@ export function BillingPage({
       {bannerError && (
         <div
           role="alert"
-          className="shrink-0 flex items-center justify-between rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-medium text-red-700"
+          className="shrink-0 flex items-center justify-between rounded-lg border border-red-200 bg-red-50 px-3 py-1 text-xs font-medium text-red-700"
         >
           <span>{bannerError}</span>
           <button type="button" onClick={() => setBannerError('')} aria-label="Dismiss error">
-            <X className="h-4 w-4" />
+            <X className="h-3.5 w-3.5" />
           </button>
         </div>
       )}
 
       {/* Main Split POS Grid */}
-      <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-2">
-        {/* Left 8 Columns: Search + Billing Table */}
-        <div className="lg:col-span-8 flex flex-col gap-2 min-h-0">
+      <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-1.5">
+        {/* Left Columns: Search + Billing Table */}
+        <div className="lg:col-span-8 xl:col-span-9 flex flex-col gap-1.5 min-h-0">
           {/* Product Search Bar */}
           <div className="relative shrink-0 bg-white rounded-xl border border-[#DCE3EC] shadow-[0_1px_3px_rgba(23,59,87,0.06)] p-2.5">
             <div className="relative">
@@ -669,208 +679,38 @@ export function BillingPage({
           </div>
         </div>
 
-        {/* Right 4 Columns: Smart Customer Search + Compact Bill Summary + 5 Cart Tabs */}
-        <div className="lg:col-span-4 flex flex-col gap-2 min-h-0">
-          {/* Customer Information with Smart Search */}
-          <div className="relative shrink-0 bg-white rounded-xl border border-[#DCE3EC] shadow-[0_1px_3px_rgba(23,59,87,0.06)] p-3 space-y-1.5">
-            <div className="flex items-center justify-between">
-              <h3 className="text-xs font-bold text-[#173B57]">Customer Information</h3>
-              {customerId && (
-                <span className="text-[11px] font-mono font-semibold text-[#2878B5]">
-                  ID: CUST-{String(customerId).padStart(3, '0')}
+        {/* Right Compact POS Checkout Rail: Active Carts + Customer Info + Bill Summary */}
+        <aside
+          aria-label="Checkout summary and cart controls"
+          className="lg:col-span-4 xl:col-span-3 flex flex-col min-h-0 h-full bg-white rounded-xl border border-[#DCE3EC] shadow-[0_1px_3px_rgba(23,59,87,0.06)]"
+        >
+          {/* 1. Active Billing Carts (5 Independent Tabs) */}
+          <div className="shrink-0 px-3 py-2 border-b border-[#DCE3EC] bg-[#F5F7FA]/75 rounded-t-[11px]">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <h3 className="text-xs font-semibold text-[#173B57] whitespace-nowrap shrink-0">
+                  Active Billing Carts
+                </h3>
+                <span className="text-[11px] text-[#5A6B7F] truncate">
+                  · #{activeTabId} {customerName.trim() || (cart.length > 0 ? 'Walk-in' : 'Empty')}
                 </span>
+              </div>
+              {cart.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => clearTabCart(activeTabId)}
+                  className="text-[11px] font-semibold text-red-600 hover:underline whitespace-nowrap shrink-0"
+                >
+                  Clear
+                </button>
               )}
             </div>
 
-            <div className="relative">
-              <label htmlFor="cust-name" className="block text-[11px] font-medium text-[#263445] mb-0.5">
-                Customer Name / Smart Search
-              </label>
-              <div className="relative">
-                <UserSearch className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[#5A6B7F]" />
-                <input
-                  id="cust-name"
-                  type="text"
-                  value={customerName}
-                  onFocus={() => setCustomerDropdownOpen(true)}
-                  onBlur={() => {
-                    // Delay closing so suggestion click registers cleanly
-                    setTimeout(() => setCustomerDropdownOpen(false), 180);
-                  }}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    patchCurrentTab((prev) => ({
-                      ...prev,
-                      customerId: null,
-                      customerName: val,
-                    }));
-                    setCustomerDropdownOpen(true);
-                  }}
-                  placeholder="Type name, phone, or ID (min 3 chars / 4 digits)..."
-                  className="w-full rounded-lg border border-[#DCE3EC] pl-8 pr-7 py-1.5 text-xs text-[#263445] focus:border-[#2878B5] focus:outline-none"
-                />
-                {customerName && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      patchCurrentTab((prev) => ({
-                        ...prev,
-                        customerId: null,
-                        customerName: '',
-                        customerPhone: '',
-                        customerAddress: '',
-                      }))
-                    }
-                    className="absolute right-2 top-1/2 -translate-y-1/2 text-[#5A6B7F] hover:text-[#173B57]"
-                    aria-label="Clear customer info"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                )}
-              </div>
-
-              {/* Max 3 Customer Suggestions Dropdown */}
-              {customerDropdownOpen &&
-                (customerName.trim().length >= 3 || (customerName.match(/\d/g) || []).length >= 4) &&
-                (searchingCustomers || customerSuggestions.length > 0) && (
-                  <div className="absolute left-0 right-0 top-[calc(100%+2px)] z-30 rounded-xl border border-[#DCE3EC] bg-white shadow-xl divide-y divide-[#EAF3FA] overflow-hidden">
-                    {searchingCustomers && customerSuggestions.length === 0 ? (
-                      <div className="px-3 py-2 text-[11px] text-[#5A6B7F]">Searching customers...</div>
-                    ) : (
-                      customerSuggestions.slice(0, 3).map((cust) => (
-                        <button
-                          key={cust.id}
-                          type="button"
-                          onMouseDown={(e) => {
-                            e.preventDefault();
-                            handleSelectCustomer(cust);
-                          }}
-                          className="w-full px-3 py-2 text-left hover:bg-[#EAF3FA]/70 transition-colors"
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-xs font-semibold text-[#173B57] truncate">
-                              {cust.name}
-                            </span>
-                            <span className="text-[10px] font-mono text-[#2878B5] shrink-0">
-                              {cust.customerCode}
-                            </span>
-                          </div>
-                          <div className="text-[11px] text-[#5A6B7F] truncate">
-                            {cust.phone || 'No phone'}
-                            {cust.address ? ` · ${cust.address}` : ''}
-                          </div>
-                        </button>
-                      ))
-                    )}
-                  </div>
-                )}
-            </div>
-
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label htmlFor="cust-phone" className="block text-[11px] font-medium text-[#263445] mb-0.5">
-                  Phone Number
-                </label>
-                <input
-                  id="cust-phone"
-                  type="tel"
-                  value={customerPhone}
-                  onChange={(e) =>
-                    patchCurrentTab((prev) => ({ ...prev, customerPhone: e.target.value }))
-                  }
-                  placeholder="10-digit mobile"
-                  className="w-full rounded-lg border border-[#DCE3EC] px-2.5 py-1.5 text-xs text-[#263445] focus:border-[#2878B5] focus:outline-none"
-                />
-              </div>
-              <div>
-                <label htmlFor="cust-address" className="block text-[11px] font-medium text-[#263445] mb-0.5">
-                  Address
-                </label>
-                <input
-                  id="cust-address"
-                  type="text"
-                  value={customerAddress}
-                  onChange={(e) =>
-                    patchCurrentTab((prev) => ({ ...prev, customerAddress: e.target.value }))
-                  }
-                  placeholder="Optional address"
-                  className="w-full rounded-lg border border-[#DCE3EC] px-2.5 py-1.5 text-xs text-[#263445] focus:border-[#2878B5] focus:outline-none"
-                />
-              </div>
-            </div>
-          </div>
-
-          {/* Optimized Compact Navy Blue Bill Summary Panel */}
-          <div className="shrink-0 flex flex-col justify-between bg-[#173B57] text-white rounded-xl shadow-[0_2px_8px_rgba(23,59,87,0.16)] px-3.5 py-3 gap-2">
-            <div className="flex items-center justify-between border-b border-white/15 pb-1.5">
-              <h3 className="text-xs font-bold text-[#EAF3FA]">Bill Summary</h3>
-              <span className="text-[11px] text-[#EAF3FA]/75 tabular-nums">
-                {totalItems} item{totalItems === 1 ? '' : 's'} · {totalQuantity} qty
-              </span>
-            </div>
-
-            <div className="grid grid-cols-3 gap-2 text-[11px] text-[#EAF3FA]/85 items-center">
-              <div>
-                <div className="text-[#EAF3FA]/65">Subtotal</div>
-                <div className="font-semibold text-white tabular-nums">{formatCurrency(subtotal, sym)}</div>
-              </div>
-              <div>
-                <label htmlFor="bill-discount" className="block text-[#EAF3FA]/65">
-                  Discount ({sym})
-                </label>
-                <input
-                  id="bill-discount"
-                  type="number"
-                  min={0}
-                  max={subtotal}
-                  step="1"
-                  disabled={!canApplyDiscounts}
-                  title={canApplyDiscounts ? 'Discount amount' : 'Discount permission not granted'}
-                  value={canApplyDiscounts ? discountAmount : '0'}
-                  onChange={(e) =>
-                    patchCurrentTab((prev) => ({ ...prev, discountAmount: e.target.value }))
-                  }
-                  className="mt-0.5 w-full rounded-lg border border-white/20 bg-white/10 px-2 py-0.5 text-xs tabular-nums text-white focus:border-[#EAF3FA] focus:outline-none disabled:opacity-45 disabled:cursor-not-allowed"
-                />
-              </div>
-              <div className="text-right">
-                <div className="text-[#EAF3FA]/65">Tax ({settings.taxRate}%)</div>
-                <div className="font-semibold text-white tabular-nums">{formatCurrency(taxAmount, sym)}</div>
-              </div>
-            </div>
-
-            <div className="flex items-center justify-between gap-3 border-t border-white/15 pt-2">
-              <div>
-                <div className="text-[10px] uppercase tracking-wider text-[#EAF3FA]/75 font-semibold">
-                  Total Amount
-                </div>
-                <div className="text-3xl font-extrabold tabular-nums tracking-tight text-white leading-tight">
-                  {formatCurrency(grandTotal, sym)}
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={openPaymentModal}
-                disabled={cart.length === 0 || !canCreateBills}
-                title={canCreateBills ? 'Process Payment' : 'Create Bills permission required'}
-                className="rounded-lg bg-[#2878B5] px-5 py-2.5 text-sm font-bold text-white hover:bg-[#1f6397] transition-colors disabled:opacity-45 disabled:cursor-not-allowed shadow-sm shrink-0"
-              >
-                {canCreateBills ? 'Process' : 'Read-Only'}
-              </button>
-            </div>
-          </div>
-
-          {/* 5 Independent Billing Cart Tabs (1, 2, 3, 4, 5) */}
-          <div className="flex-1 min-h-0 flex flex-col justify-between bg-white rounded-xl border border-[#DCE3EC] shadow-[0_1px_3px_rgba(23,59,87,0.06)] p-3 gap-2">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-[#173B57]">Active Billing Carts</span>
-              <span className="text-[11px] text-[#5A6B7F]">
-                Switch tabs to hold up to 5 bills simultaneously
-              </span>
-            </div>
-
-            <div className="grid grid-cols-5 gap-1.5" role="tablist" aria-label="Billing cart tabs">
+            <div
+              className="mt-1.5 grid grid-cols-5 gap-1 rounded-lg border border-[#DCE3EC] bg-white p-0.5"
+              role="tablist"
+              aria-label="Billing cart tabs"
+            >
               {TAB_IDS.map((tabId) => {
                 const tab = tabs[tabId];
                 const isActive = tabId === activeTabId;
@@ -887,46 +727,225 @@ export function BillingPage({
                       setBannerError('');
                       setCustomerDropdownOpen(false);
                     }}
-                    className={`relative flex flex-col items-center justify-center rounded-lg border py-2 px-1 transition-all ${
+                    className={`flex items-center justify-center gap-1 rounded-md py-1 px-1 text-[11px] font-semibold transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2878B5] ${
                       isActive
-                        ? 'border-[#2878B5] bg-[#2878B5] text-white shadow-sm ring-2 ring-[#2878B5]/25'
+                        ? 'bg-[#2878B5] text-white shadow-xs'
                         : hasData
-                          ? 'border-[#2878B5]/40 bg-[#EAF3FA] text-[#173B57] hover:bg-[#d8eaf8]'
-                          : 'border-[#DCE3EC] bg-[#F5F7FA] text-[#263445] hover:bg-[#EAF3FA]/60'
+                          ? 'bg-[#EAF3FA] text-[#173B57] hover:bg-[#d8eaf8]'
+                          : 'text-[#5A6B7F] hover:bg-[#F5F7FA] hover:text-[#173B57]'
                     }`}
                   >
-                    <span className="text-sm font-bold leading-none">{tabId}</span>
-                    <span
-                      className={`mt-1 text-[10px] tabular-nums leading-none ${
-                        isActive ? 'text-[#EAF3FA]' : 'text-[#5A6B7F]'
-                      }`}
-                    >
-                      {itemCount > 0 ? `${itemCount} qty` : tab.customerName.trim() ? 'Draft' : 'Empty'}
-                    </span>
+                    <span className="tabular-nums">#{tabId}</span>
+                    {(itemCount > 0 || tab.customerName.trim().length > 0) && (
+                      <span
+                        className={`text-[10px] tabular-nums font-medium ${
+                          isActive ? 'text-[#EAF3FA]' : 'text-[#2878B5]'
+                        }`}
+                      >
+                        {itemCount > 0 ? `(${itemCount})` : '·'}
+                      </span>
+                    )}
                   </button>
                 );
               })}
             </div>
+          </div>
 
-            <div className="flex items-center justify-between text-[11px] text-[#5A6B7F] border-t border-[#EEF2F6] pt-1.5">
-              <span className="truncate">
-                Tab #{activeTabId}:{' '}
-                <strong className="text-[#173B57]">
-                  {customerName.trim() || (cart.length > 0 ? 'Walk-in Customer' : 'Empty Cart')}
-                </strong>
-              </span>
-              {cart.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => clearTabCart(activeTabId)}
-                  className="text-red-600 hover:underline font-medium shrink-0 ml-2"
-                >
-                  Clear Tab #{activeTabId}
-                </button>
+          {/* 2. Customer Information */}
+          <div className="relative shrink-0 px-3 py-2 border-b border-[#DCE3EC] space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-xs font-semibold text-[#173B57] whitespace-nowrap">
+                Customer Information
+              </h3>
+              {customerId ? (
+                <span className="text-[11px] font-mono font-semibold text-[#2878B5] whitespace-nowrap">
+                  CUST-{String(customerId).padStart(3, '0')}
+                </span>
+              ) : (
+                <span className="text-[11px] text-[#5A6B7F] whitespace-nowrap">
+                  {customerName.trim() ? 'New / Walk-in' : 'Walk-in'}
+                </span>
               )}
             </div>
+
+            <div className="relative">
+              <div className="relative">
+                <UserSearch className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[#5A6B7F]" />
+                <input
+                  id="cust-name"
+                  type="text"
+                  aria-label="Customer Name or Smart Search"
+                  value={customerName}
+                  onFocus={() => setCustomerDropdownOpen(true)}
+                  onBlur={() => {
+                    setTimeout(() => setCustomerDropdownOpen(false), 180);
+                  }}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    patchCurrentTab((prev) => ({
+                      ...prev,
+                      customerId: null,
+                      customerName: val,
+                    }));
+                    setCustomerDropdownOpen(true);
+                  }}
+                  placeholder="Name, phone, or customer ID..."
+                  className="w-full rounded-md border border-[#DCE3EC] bg-white pl-8 pr-6 py-1 text-xs text-[#263445] focus:border-[#2878B5] focus:outline-none"
+                />
+                {customerName && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      patchCurrentTab((prev) => ({
+                        ...prev,
+                        customerId: null,
+                        customerName: '',
+                        customerPhone: '',
+                        customerAddress: '',
+                      }))
+                    }
+                    className="absolute right-1.5 top-1/2 -translate-y-1/2 text-[#5A6B7F] hover:text-[#173B57]"
+                    aria-label="Clear customer info"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                )}
+              </div>
+
+              {/* Max 3 Customer Suggestions Dropdown */}
+              {customerDropdownOpen &&
+                (customerName.trim().length >= 3 || (customerName.match(/\d/g) || []).length >= 4) &&
+                (searchingCustomers || customerSuggestions.length > 0) && (
+                  <div className="absolute left-0 right-0 top-[calc(100%+2px)] z-30 rounded-xl border border-[#DCE3EC] bg-white shadow-xl divide-y divide-[#EAF3FA] overflow-hidden">
+                    {searchingCustomers && customerSuggestions.length === 0 ? (
+                      <div className="px-2.5 py-1.5 text-[11px] text-[#5A6B7F]">Searching...</div>
+                    ) : (
+                      customerSuggestions.slice(0, 3).map((cust) => (
+                        <button
+                          key={cust.id}
+                          type="button"
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            handleSelectCustomer(cust);
+                          }}
+                          className="w-full px-2.5 py-1.5 text-left hover:bg-[#EAF3FA]/70 transition-colors"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-semibold text-[#173B57] truncate">
+                              {cust.name}
+                            </span>
+                            <span className="text-[10px] font-mono text-[#2878B5] shrink-0">
+                              {cust.customerCode}
+                            </span>
+                          </div>
+                          <div className="text-[10px] text-[#5A6B7F] truncate">
+                            {cust.phone || 'No phone'}
+                            {cust.address ? ` · ${cust.address}` : ''}
+                          </div>
+                        </button>
+                      ))
+                    )}
+                  </div>
+                )}
+            </div>
+
+            <div className="grid grid-cols-2 gap-1.5">
+              <input
+                id="cust-phone"
+                type="tel"
+                aria-label="Customer Phone Number"
+                value={customerPhone}
+                onChange={(e) =>
+                  patchCurrentTab((prev) => ({ ...prev, customerPhone: e.target.value }))
+                }
+                placeholder="Phone (10-digit)"
+                className="w-full rounded-md border border-[#DCE3EC] bg-white px-2 py-1 text-xs text-[#263445] focus:border-[#2878B5] focus:outline-none"
+              />
+              <input
+                id="cust-address"
+                type="text"
+                aria-label="Customer Address"
+                value={customerAddress}
+                onChange={(e) =>
+                  patchCurrentTab((prev) => ({ ...prev, customerAddress: e.target.value }))
+                }
+                placeholder="City / Address"
+                className="w-full rounded-md border border-[#DCE3EC] bg-white px-2 py-1 text-xs text-[#263445] focus:border-[#2878B5] focus:outline-none"
+              />
+            </div>
           </div>
-        </div>
+
+          {/* 3. Bill Summary + Anchored Checkout Footer */}
+          <div className="flex-1 min-h-0 flex flex-col justify-between">
+            <div className="px-3 py-2 space-y-1.5">
+              <div className="flex items-center justify-between border-b border-[#EEF2F6] pb-1">
+                <h3 className="text-xs font-semibold text-[#173B57] whitespace-nowrap">
+                  Bill Summary
+                </h3>
+                <span className="text-[11px] text-[#5A6B7F] tabular-nums whitespace-nowrap">
+                  {totalItems} item{totalItems === 1 ? '' : 's'} · {totalQuantity} qty
+                </span>
+              </div>
+
+              <div className="space-y-1.5 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="text-[#5A6B7F]">Subtotal</span>
+                  <span className="font-semibold text-[#263445] tabular-nums">
+                    {formatCurrency(subtotal, sym)}
+                  </span>
+                </div>
+
+                <div className="flex items-center justify-between gap-2">
+                  <label htmlFor="bill-discount" className="text-[#5A6B7F] whitespace-nowrap">
+                    Discount ({sym})
+                  </label>
+                  <input
+                    id="bill-discount"
+                    type="number"
+                    min={0}
+                    max={subtotal}
+                    step="1"
+                    disabled={!canApplyDiscounts}
+                    title={canApplyDiscounts ? 'Discount amount' : 'Discount permission not granted'}
+                    value={canApplyDiscounts ? discountAmount : '0'}
+                    onChange={(e) =>
+                      patchCurrentTab((prev) => ({ ...prev, discountAmount: e.target.value }))
+                    }
+                    className="w-24 rounded-md border border-[#DCE3EC] bg-white px-2 py-0.5 text-right text-xs tabular-nums text-[#263445] focus:border-[#2878B5] focus:outline-none disabled:bg-[#F5F7FA] disabled:opacity-60 disabled:cursor-not-allowed"
+                  />
+                </div>
+
+                <div className="flex items-center justify-between">
+                  <span className="text-[#5A6B7F]">Tax ({settings.taxRate}%)</span>
+                  <span className="font-semibold text-[#263445] tabular-nums">
+                    {formatCurrency(taxAmount, sym)}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <div className="shrink-0 mt-auto bg-[#173B57] text-white px-3 py-2.5 rounded-b-[11px] flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-[11px] font-medium text-[#EAF3FA]/80 leading-tight">
+                  Total Amount
+                </div>
+                <div className="text-xl xl:text-2xl font-bold tabular-nums tracking-tight text-white leading-tight truncate">
+                  {formatCurrency(grandTotal, sym)}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={openPaymentModal}
+                disabled={cart.length === 0 || !canCreateBills}
+                title={canCreateBills ? 'Process Payment' : 'Create Bills permission required'}
+                className="rounded-lg bg-[#2878B5] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1f6397] transition-colors disabled:opacity-45 disabled:cursor-not-allowed shadow-sm whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+              >
+                {canCreateBills ? 'Process' : 'Read-Only'}
+              </button>
+            </div>
+          </div>
+        </aside>
       </div>
 
       {/* Centered Payment Processing Modal */}
