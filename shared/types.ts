@@ -32,6 +32,7 @@ export interface UserPermissions {
   createBills: boolean;
   editBills: boolean;
   deleteBills: boolean;
+  processReturns: boolean;
   addUsers: boolean;
   editUsers: boolean;
   deleteUsers: boolean;
@@ -222,7 +223,7 @@ export interface PrinterConfig {
   savedPrinters: SavedPrinterEntry[];
 }
 
-export type PrintJobKind = 'receipt' | 'label' | 'test_billing' | 'test_label';
+export type PrintJobKind = 'receipt' | 'return_receipt' | 'label' | 'test_billing' | 'test_label';
 export type PrintJobStatus = 'queued' | 'printing' | 'completed' | 'failed';
 
 export interface PrintQueueJob {
@@ -304,6 +305,7 @@ export type ShortcutActionId =
   | 'billing_tab_3'
   | 'billing_tab_4'
   | 'billing_tab_5'
+  | 'billing_tab_6'
   | 'billing_next_tab'
   | 'inventory_add_product'
   | 'inventory_scan_barcode'
@@ -372,10 +374,24 @@ export interface BillItem {
   colour: string;
   rate: number;
   quantity: number;
+  returnedQty?: number;
   amount: number;
 }
 
 export type PaymentMode = 'Cash' | 'UPI' | 'Card';
+
+export type ReturnType = 'product_return' | 'cash_refund';
+
+export interface BillLinkedReturnSummary {
+  id: number;
+  returnBillNumber: string;
+  returnDate: string;
+  returnType: ReturnType;
+  adjustOriginalBill: boolean;
+  totalReturnAmount: number;
+  refundMode: PaymentMode;
+  reason: string;
+}
 
 export interface Bill {
   id: number;
@@ -390,11 +406,78 @@ export interface Bill {
   taxAmount: number;
   discountAmount: number;
   totalAmount: number;
+  returnedAmount?: number;
+  netAmount?: number;
+  linkedReturns?: BillLinkedReturnSummary[];
   paymentMode: PaymentMode;
   salesRepId: number;
   salesRepName: string;
   createdBy: string;
   items: BillItem[];
+}
+
+export interface ReturnItem {
+  id?: number;
+  originalBillId: number;
+  originalBillNumber: string;
+  originalBillItemId: number;
+  productId: number | null;
+  productCode: string;
+  barcode: string;
+  productName: string;
+  category: string;
+  size: string;
+  colour: string;
+  rate: number;
+  quantity: number;
+  amount: number;
+}
+
+export interface ReturnBill {
+  id: number;
+  returnBillNumber: string;
+  returnDate: string; // YYYY-MM-DD
+  returnTimestamp: string; // ISO
+  returnType: ReturnType;
+  adjustOriginalBill: boolean;
+  originalBillId: number | null;
+  originalBillNumber: string;
+  customerId: number | null;
+  customerName: string;
+  customerPhone: string;
+  customerAddress: string;
+  totalReturnAmount: number;
+  refundMode: PaymentMode;
+  reason: string;
+  salesRepId: number;
+  salesRepName: string;
+  createdBy: string;
+  items: ReturnItem[];
+}
+
+export interface ReturnEligibleBillItem {
+  billItemId: number;
+  billId: number;
+  billNumber: string;
+  billDate: string;
+  billTimestamp: string;
+  customerId: number | null;
+  customerName: string;
+  customerPhone: string;
+  customerAddress: string;
+  productId: number | null;
+  productCode: string;
+  barcode: string;
+  productName: string;
+  category: string;
+  size: string;
+  colour: string;
+  rate: number;
+  billedQty: number;
+  returnedQty: number;
+  remainingQty: number;
+  billTotalAmount: number;
+  billReturnedAmount: number;
 }
 
 export interface InvoiceItem {
@@ -438,9 +521,24 @@ export interface DashboardSummary {
   activeStaffCount: number;
 }
 
+export interface DailyAccountRecord {
+  date: string; // YYYY-MM-DD
+  openingBalance: number;
+  expenses: number;
+  denoms: Record<number, string>;
+  updatedBy: string;
+  updatedAt: string;
+}
+
 export interface ReportsData {
   dateFrom: string;
   dateTo: string;
+  grossSales?: number;
+  totalProductReturns?: number;
+  adjustedReturnsAmount?: number;
+  separateReturnsAmount?: number;
+  totalCashRefunds?: number;
+  totalReturnsCount?: number;
   totalRevenue: number;
   totalBills: number;
   averageBillValue: number;
@@ -453,6 +551,11 @@ export interface ReportsData {
   dailySales: Array<{
     date: string;
     revenue: number;
+    grossRevenue?: number;
+    returnsAmount?: number;
+    cash?: number;
+    upi?: number;
+    card?: number;
     bills: number;
   }>;
   salesByRep: Array<{

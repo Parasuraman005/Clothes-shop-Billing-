@@ -6,6 +6,7 @@ import type {
   LabelTemplateType,
   PrinterDensity,
   PrinterMarginPreset,
+  ReturnBill,
   StoreSettings,
 } from './types.ts';
 
@@ -207,6 +208,118 @@ export function buildEscPosReceiptBytes(bill: Bill, settings: StoreSettings): Ui
   singleCopy.push(ESC, 0x64, 0x04);
   if (autoCut) {
     singleCopy.push(GS, 0x56, 0x42, 0x00); // Partial cut with feed
+  }
+
+  const allCopies: number[] = [];
+  for (let c = 0; c < copies; c++) {
+    allCopies.push(...singleCopy);
+  }
+  return new Uint8Array(allCopies);
+}
+
+export function buildEscPosReturnReceiptBytes(returnBill: ReturnBill, settings: StoreSettings): Uint8Array {
+  const bp = settings.printerConfig?.billingPrinter;
+  const rc = settings.receiptConfig ?? DEFAULT_RECEIPT_CONFIG;
+  const paperWidth = bp?.paperWidth || settings.printerWidth || '80mm';
+  const margin = marginSpaces(bp?.marginPreset);
+  const fullCols = paperWidth === '58mm' ? 32 : 42;
+  const colWidth = Math.max(24, fullCols - margin.length * 2);
+  const sep = `${margin}${'-'.repeat(colWidth)}`;
+  const copies = Math.max(1, Math.min(5, bp?.copies || 1));
+  const autoCut = bp?.autoCut !== false;
+
+  const singleCopy: number[] = [
+    ESC, 0x40,
+    ...densityBytes(bp?.printDensity),
+    ESC, 0x61, 0x01,
+    GS, 0x21, 0x11,
+    ...line(settings.shopName.toUpperCase()),
+    GS, 0x21, 0x00,
+  ];
+
+  if (rc.showAddress && settings.shopAddress) {
+    singleCopy.push(...line(settings.shopAddress));
+  }
+  const phones = [settings.phone, settings.phone2].filter((p) => Boolean(p && p.trim()));
+  if (rc.showPhone && phones.length > 0) {
+    singleCopy.push(...line(`Ph: ${phones.join(' / ')}`));
+  }
+  if (rc.showGstDetails && settings.gstin) {
+    singleCopy.push(...line(`GSTIN: ${settings.gstin}`));
+  }
+
+  singleCopy.push(
+    ...line(sep),
+    ESC, 0x45, 0x01,
+    ...line(returnBill.returnType === 'cash_refund' ? 'CASH REFUND RECEIPT' : 'RETURN BILL / CREDIT NOTE'),
+    ESC, 0x45, 0x00,
+    ESC, 0x61, 0x00,
+    ...line(sep),
+    ...line(`${margin}${twoCol('Return No:', returnBill.returnBillNumber, colWidth)}`),
+  );
+
+  if (returnBill.originalBillNumber) {
+    singleCopy.push(...line(`${margin}${twoCol('Orig Bill:', returnBill.originalBillNumber, colWidth)}`));
+  }
+  singleCopy.push(
+    ...line(`${margin}${twoCol('Date:', formatDateDDMMYYYY(returnBill.returnDate), colWidth)}`),
+    ...line(`${margin}${twoCol('Customer:', returnBill.customerName || 'Walk-in', colWidth)}`),
+  );
+  if (returnBill.customerPhone) {
+    singleCopy.push(...line(`${margin}${twoCol('Phone:', returnBill.customerPhone, colWidth)}`));
+  }
+  singleCopy.push(
+    ...line(`${margin}${twoCol('Auth Rep:', returnBill.salesRepName || returnBill.createdBy, colWidth)}`),
+    ...line(`${margin}${twoCol('Refund Mode:', returnBill.refundMode, colWidth)}`),
+    ...line(sep),
+  );
+
+  if (returnBill.returnType === 'product_return' && returnBill.items.length > 0) {
+    singleCopy.push(
+      ESC, 0x45, 0x01,
+      ...line(`${margin}${twoCol('Returned Item', 'Qty x Rate  Amt', colWidth)}`),
+      ESC, 0x45, 0x00,
+      ...line(sep),
+    );
+    for (let i = 0; i < returnBill.items.length; i++) {
+      const it = returnBill.items[i];
+      singleCopy.push(...line(`${margin}${i + 1}. ${it.productName}`.slice(0, colWidth)));
+      const codeStr = [it.barcode, it.productCode].filter(Boolean).join('/');
+      const amtStr = `${it.quantity} x ${it.rate.toFixed(2)} = ${it.amount.toFixed(2)}`;
+      singleCopy.push(...line(`${margin}${twoCol(codeStr.slice(0, 14), amtStr, colWidth)}`));
+    }
+    singleCopy.push(...line(sep));
+  } else {
+    singleCopy.push(
+      ...line(`${margin}Direct Cash Refund (No Product Return)`),
+      ...line(sep),
+    );
+  }
+
+  if (returnBill.reason) {
+    singleCopy.push(...line(`${margin}Reason: ${returnBill.reason}`.slice(0, colWidth)));
+    singleCopy.push(...line(sep));
+  }
+
+  singleCopy.push(
+    ESC, 0x45, 0x01,
+    GS, 0x21, 0x01,
+    ...line(`${margin}${twoCol('TOTAL REFUND', formatMoney(returnBill.totalReturnAmount, settings.currencySymbol), colWidth)}`),
+    GS, 0x21, 0x00,
+    ESC, 0x45, 0x00,
+    ...line(sep),
+    ESC, 0x61, 0x01,
+    ...buildBarcodeEscPos(returnBill.returnBillNumber),
+  );
+
+  if (rc.showFooter && settings.receiptFooter) {
+    singleCopy.push(...line(settings.receiptFooter.slice(0, colWidth)));
+  }
+  singleCopy.push(...line('*** RETURN RECORDED ***'));
+
+  singleCopy.push(ESC, 0x64, 0x04);
+  if (autoCut) {
+    singleCopy.push(GS, 0x56, 0x42, 0x00);
   }
 
   const allCopies: number[] = [];

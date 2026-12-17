@@ -8,6 +8,7 @@ import {
   Minus,
   Plus,
   Printer,
+  RotateCcw,
   Search,
   Smartphone,
   Trash2,
@@ -25,12 +26,14 @@ import type {
   Customer,
   PaymentMode,
   Product,
+  ReturnBill,
   SalesRepOption,
   StoreSettings,
 } from '../types.ts';
-import { ThermalReceiptModal } from '../components/ThermalReceipt.tsx';
+import { ThermalReceiptModal, ThermalReturnReceiptModal } from '../components/ThermalReceipt.tsx';
+import { ReturnSaleModal } from '../components/ReturnSaleModal.tsx';
 
-export type BillingTabId = 1 | 2 | 3 | 4 | 5;
+export type BillingTabId = 1 | 2 | 3 | 4 | 5 | 6;
 
 interface CartRow {
   product: Product;
@@ -39,7 +42,9 @@ interface CartRow {
 
 export interface BillingTabDraft {
   cart: CartRow[];
-  discountAmount: string;
+  discountType: 'rupee' | 'percent';
+  discountValue: string;
+  amountReceived: string;
   customerId: number | null;
   customerName: string;
   customerPhone: string;
@@ -50,7 +55,9 @@ export interface BillingTabDraft {
 function createEmptyTabDraft(): BillingTabDraft {
   return {
     cart: [],
-    discountAmount: '0',
+    discountType: 'rupee',
+    discountValue: '0',
+    amountReceived: '',
     customerId: null,
     customerName: '',
     customerPhone: '',
@@ -66,6 +73,7 @@ export function createInitialBillingTabs(): Record<BillingTabId, BillingTabDraft
     3: createEmptyTabDraft(),
     4: createEmptyTabDraft(),
     5: createEmptyTabDraft(),
+    6: createEmptyTabDraft(),
   };
 }
 
@@ -82,7 +90,7 @@ interface BillingPageProps {
   onViewSalesDate: (billDate: string) => void;
 }
 
-const TAB_IDS: BillingTabId[] = [1, 2, 3, 4, 5];
+const TAB_IDS: BillingTabId[] = [1, 2, 3, 4, 5, 6];
 
 function getEffectiveRate(product: Product): number {
   return product.offerRate !== null && product.offerRate > 0
@@ -128,15 +136,27 @@ export function BillingPage({
   // Inline Alerts & Receipt
   const [bannerError, setBannerError] = useState('');
   const [completedBill, setCompletedBill] = useState<Bill | null>(null);
+  const [returnModalOpen, setReturnModalOpen] = useState(false);
+  const [completedReturnBill, setCompletedReturnBill] = useState<ReturnBill | null>(null);
 
   const currentTab = tabs[activeTabId];
-  const { cart, discountAmount, customerId, customerName, customerPhone, customerAddress, paymentMode } =
-    currentTab;
+  const {
+    cart,
+    discountType,
+    discountValue,
+    amountReceived,
+    customerId,
+    customerName,
+    customerPhone,
+    customerAddress,
+    paymentMode,
+  } = currentTab;
 
   const sym = settings.currencySymbol;
   const canCreateBills = hasPermission(user, 'createBills');
   const canApplyDiscounts = hasPermission(user, 'applyDiscounts');
-  const { enqueueReceiptPrint } = usePrintQueue();
+  const canProcessReturns = hasPermission(user, 'processReturns');
+  const { enqueueReceiptPrint, enqueueReturnReceiptPrint } = usePrintQueue();
 
   function patchCurrentTab(updater: (prev: BillingTabDraft) => BillingTabDraft) {
     onUpdateTab(activeTabId, updater);
@@ -366,10 +386,18 @@ export function BillingPage({
     () => cart.reduce((acc, row) => acc + getEffectiveRate(row.product) * row.quantity, 0),
     [cart]
   );
-  const parsedDiscount = Math.max(0, Math.min(subtotal, Number(discountAmount) || 0));
+  const discNum = Math.max(0, Number(discountValue) || 0);
+  const parsedDiscount =
+    discountType === 'percent'
+      ? Math.min(subtotal, (subtotal * Math.min(100, discNum)) / 100)
+      : Math.min(subtotal, discNum);
   const taxableBase = Math.max(0, subtotal - parsedDiscount);
   const taxAmount = Number(((taxableBase * settings.taxRate) / 100).toFixed(2));
+  const cgst = Number((taxAmount / 2).toFixed(2));
+  const sgst = Number((taxAmount / 2).toFixed(2));
   const grandTotal = Number((taxableBase + taxAmount).toFixed(2));
+  const amtReceivedNum = Number(amountReceived) || grandTotal;
+  const balanceReturned = Math.max(0, amtReceivedNum - grandTotal);
 
   function openPaymentModal() {
     setBannerError('');
@@ -445,16 +473,31 @@ export function BillingPage({
             Tab #{activeTabId} · Scan barcode or search by name, ID, or rate
           </span>
         </div>
-        {(cart.length > 0 || customerName || customerPhone || customerAddress) && (
-          <button
-            type="button"
-            onClick={() => clearTabCart(activeTabId)}
-            className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-white px-2.5 py-0.5 text-[11px] font-medium text-red-600 hover:bg-red-50 transition-colors shrink-0"
-          >
-            <Trash2 className="h-3 w-3" />
-            <span>Delete Cart #{activeTabId}</span>
-          </button>
-        )}
+        <div className="flex items-center gap-2 shrink-0">
+          {canProcessReturns && (
+            <button
+              type="button"
+              onClick={() => {
+                setBannerError('');
+                setReturnModalOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#2878B5]/40 bg-[#EAF3FA] px-2.5 py-1 text-[11px] font-semibold text-[#173B57] hover:bg-[#d8eaf8] transition-colors shrink-0"
+            >
+              <RotateCcw className="h-3.5 w-3.5 text-[#2878B5]" />
+              <span>Return Sale</span>
+            </button>
+          )}
+          {(cart.length > 0 || customerName || customerPhone || customerAddress) && (
+            <button
+              type="button"
+              onClick={() => clearTabCart(activeTabId)}
+              className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-white px-2.5 py-1 text-[11px] font-medium text-red-600 hover:bg-red-50 transition-colors shrink-0"
+            >
+              <Trash2 className="h-3 w-3" />
+              <span>Delete Cart #{activeTabId}</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {bannerError && (
@@ -707,7 +750,7 @@ export function BillingPage({
             </div>
 
             <div
-              className="mt-1.5 grid grid-cols-5 gap-1 rounded-lg border border-[#DCE3EC] bg-white p-0.5"
+              className="mt-1.5 grid grid-cols-6 gap-1 rounded-lg border border-[#DCE3EC] bg-white p-0.5"
               role="tablist"
               aria-label="Billing cart tabs"
             >
@@ -895,31 +938,60 @@ export function BillingPage({
                   </span>
                 </div>
 
-                <div className="flex items-center justify-between gap-2">
-                  <label htmlFor="bill-discount" className="text-[#5A6B7F] whitespace-nowrap">
-                    Discount ({sym})
-                  </label>
-                  <input
-                    id="bill-discount"
-                    type="number"
-                    min={0}
-                    max={subtotal}
-                    step="1"
-                    disabled={!canApplyDiscounts}
-                    title={canApplyDiscounts ? 'Discount amount' : 'Discount permission not granted'}
-                    value={canApplyDiscounts ? discountAmount : '0'}
-                    onChange={(e) =>
-                      patchCurrentTab((prev) => ({ ...prev, discountAmount: e.target.value }))
-                    }
-                    className="w-24 rounded-md border border-[#DCE3EC] bg-white px-2 py-0.5 text-right text-xs tabular-nums text-[#263445] focus:border-[#2878B5] focus:outline-none disabled:bg-[#F5F7FA] disabled:opacity-60 disabled:cursor-not-allowed"
-                  />
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[#5A6B7F]">Discount Type</span>
+                    <div className="inline-flex rounded-md border border-[#DCE3EC] p-0.5 bg-[#F5F7FA]">
+                      <button
+                        type="button"
+                        onClick={() => patchCurrentTab((prev) => ({ ...prev, discountType: 'rupee' }))}
+                        className={`px-2 py-0.5 text-[10px] font-semibold rounded ${
+                          discountType === 'rupee' ? 'bg-[#2878B5] text-white shadow-xs' : 'text-[#5A6B7F]'
+                        }`}
+                      >
+                        ₹ Rupee
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => patchCurrentTab((prev) => ({ ...prev, discountType: 'percent' }))}
+                        className={`px-2 py-0.5 text-[10px] font-semibold rounded ${
+                          discountType === 'percent' ? 'bg-[#2878B5] text-white shadow-xs' : 'text-[#5A6B7F]'
+                        }`}
+                      >
+                        % Percent
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2">
+                    <label htmlFor="bill-discount" className="text-[#5A6B7F] whitespace-nowrap">
+                      Discount Value ({discountType === 'percent' ? '%' : sym})
+                    </label>
+                    <input
+                      id="bill-discount"
+                      type="number"
+                      min={0}
+                      max={discountType === 'percent' ? 100 : subtotal}
+                      step={discountType === 'percent' ? '0.5' : '1'}
+                      disabled={!canApplyDiscounts}
+                      value={canApplyDiscounts ? discountValue : '0'}
+                      onChange={(e) =>
+                        patchCurrentTab((prev) => ({ ...prev, discountValue: e.target.value }))
+                      }
+                      className="w-24 rounded-md border border-[#DCE3EC] bg-white px-2 py-0.5 text-right text-xs tabular-nums text-[#263445] focus:border-[#2878B5] focus:outline-none disabled:bg-[#F5F7FA] disabled:opacity-60"
+                    />
+                  </div>
                 </div>
 
-                <div className="flex items-center justify-between">
-                  <span className="text-[#5A6B7F]">Tax ({settings.taxRate}%)</span>
-                  <span className="font-semibold text-[#263445] tabular-nums">
-                    {formatCurrency(taxAmount, sym)}
-                  </span>
+                <div className="space-y-1 pt-1 border-t border-[#EEF2F6]">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="text-[#5A6B7F]">CGST ({Number(settings.taxRate) / 2}%)</span>
+                    <span className="font-medium text-[#263445] tabular-nums">{formatCurrency(cgst, sym)}</span>
+                  </div>
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="text-[#5A6B7F]">SGST ({Number(settings.taxRate) / 2}%)</span>
+                    <span className="font-medium text-[#263445] tabular-nums">{formatCurrency(sgst, sym)}</span>
+                  </div>
                 </div>
               </div>
             </div>
@@ -1131,6 +1203,61 @@ export function BillingPage({
             bill={completedBill}
             settings={settings}
             onClose={() => setCompletedBill(null)}
+          />
+        </>
+      )}
+
+      {/* Return Sale Modal */}
+      <ReturnSaleModal
+        open={returnModalOpen}
+        token={token}
+        user={user}
+        settings={settings}
+        salesReps={salesReps}
+        onClose={() => setReturnModalOpen(false)}
+        onSuccess={async (retBill) => {
+          setReturnModalOpen(false);
+          setCompletedReturnBill(retBill);
+          await loadBillingData();
+          onBillCompleted(retBill.returnDate);
+          if (settings.printerConfig?.billingPrinter?.autoPrintOnCheckout) {
+            void enqueueReturnReceiptPrint(retBill, settings, {
+              reason: 'auto',
+              allowBrowserFallback: true,
+            });
+          }
+        }}
+      />
+
+      {/* Return Bill Thermal Receipt Preview & Reprint Modal */}
+      {completedReturnBill && (
+        <>
+          <div className="fixed bottom-14 right-4 z-40 rounded-xl border border-green-200 bg-green-50 px-4 py-2.5 text-xs font-medium text-green-800 shadow-lg flex items-center gap-2.5 no-print">
+            <CheckCircle2 className="h-4 w-4 text-green-600 shrink-0" />
+            <span>
+              {completedReturnBill.returnBillNumber} saved
+              {completedReturnBill.returnType === 'product_return'
+                ? ' & returned stock restored.'
+                : ' (cash refund recorded).'}
+            </span>
+            {hasPermission(user, 'sales') && (
+              <button
+                type="button"
+                onClick={() => {
+                  const retDate = completedReturnBill.returnDate;
+                  setCompletedReturnBill(null);
+                  onViewSalesDate(retDate);
+                }}
+                className="rounded-md bg-white border border-green-300 px-2 py-0.5 text-[11px] font-semibold text-green-800 hover:bg-green-100"
+              >
+                View Sales
+              </button>
+            )}
+          </div>
+          <ThermalReturnReceiptModal
+            returnBill={completedReturnBill}
+            settings={settings}
+            onClose={() => setCompletedReturnBill(null)}
           />
         </>
       )}

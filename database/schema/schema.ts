@@ -133,6 +133,7 @@ export function ensureSchema(db: Database.Database): void {
       tax_amount REAL NOT NULL DEFAULT 0 CHECK (tax_amount >= 0),
       discount_amount REAL NOT NULL DEFAULT 0 CHECK (discount_amount >= 0),
       total_amount REAL NOT NULL CHECK (total_amount >= 0),
+      returned_amount REAL NOT NULL DEFAULT 0 CHECK (returned_amount >= 0),
       payment_mode TEXT NOT NULL CHECK (payment_mode IN ('Cash', 'UPI', 'Card')),
       sales_rep_id INTEGER NOT NULL,
       sales_rep_name TEXT NOT NULL,
@@ -152,6 +153,48 @@ export function ensureSchema(db: Database.Database): void {
       colour TEXT NOT NULL DEFAULT '',
       rate REAL NOT NULL CHECK (rate >= 0),
       quantity INTEGER NOT NULL CHECK (quantity > 0),
+      returned_qty INTEGER NOT NULL DEFAULT 0 CHECK (returned_qty >= 0),
+      amount REAL NOT NULL CHECK (amount >= 0)
+    );
+
+    CREATE TABLE IF NOT EXISTS returns (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      return_bill_number TEXT NOT NULL UNIQUE,
+      return_date TEXT NOT NULL,
+      return_timestamp TEXT NOT NULL,
+      return_type TEXT NOT NULL CHECK (return_type IN ('product_return', 'cash_refund')),
+      adjust_original_bill INTEGER NOT NULL DEFAULT 1 CHECK (adjust_original_bill IN (0, 1)),
+      original_bill_id INTEGER REFERENCES bills(id) ON DELETE SET NULL,
+      original_bill_number TEXT NOT NULL DEFAULT '',
+      customer_id INTEGER REFERENCES customers(id) ON DELETE SET NULL,
+      customer_name TEXT NOT NULL DEFAULT 'Walk-in Customer',
+      customer_phone TEXT NOT NULL DEFAULT '',
+      customer_address TEXT NOT NULL DEFAULT '',
+      total_return_amount REAL NOT NULL CHECK (total_return_amount >= 0),
+      refund_mode TEXT NOT NULL CHECK (refund_mode IN ('Cash', 'UPI', 'Card')),
+      reason TEXT NOT NULL DEFAULT '',
+      sales_rep_id INTEGER NOT NULL DEFAULT 0,
+      sales_rep_name TEXT NOT NULL DEFAULT '',
+      idempotency_key TEXT DEFAULT NULL,
+      created_by TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS return_items (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      return_id INTEGER NOT NULL REFERENCES returns(id) ON DELETE CASCADE,
+      original_bill_id INTEGER NOT NULL REFERENCES bills(id) ON DELETE CASCADE,
+      original_bill_number TEXT NOT NULL,
+      original_bill_item_id INTEGER NOT NULL REFERENCES bill_items(id) ON DELETE CASCADE,
+      product_id INTEGER REFERENCES products(id) ON DELETE SET NULL,
+      product_code TEXT NOT NULL DEFAULT '',
+      barcode TEXT NOT NULL,
+      product_name TEXT NOT NULL,
+      category TEXT NOT NULL DEFAULT '',
+      size TEXT NOT NULL DEFAULT '',
+      colour TEXT NOT NULL DEFAULT '',
+      rate REAL NOT NULL CHECK (rate >= 0),
+      quantity INTEGER NOT NULL CHECK (quantity > 0),
       amount REAL NOT NULL CHECK (amount >= 0)
     );
 
@@ -164,6 +207,15 @@ export function ensureSchema(db: Database.Database): void {
       actor_name TEXT NOT NULL,
       details_json TEXT NOT NULL,
       created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS daily_accounts (
+      date TEXT PRIMARY KEY,
+      opening_balance REAL NOT NULL DEFAULT 0 CHECK (opening_balance >= 0),
+      expenses REAL NOT NULL DEFAULT 0 CHECK (expenses >= 0),
+      denoms_json TEXT NOT NULL DEFAULT '{}',
+      updated_by TEXT NOT NULL DEFAULT '',
+      updated_at TEXT NOT NULL
     );
 
     CREATE TABLE IF NOT EXISTS temp_api_keys (

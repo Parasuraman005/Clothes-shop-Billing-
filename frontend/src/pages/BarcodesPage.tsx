@@ -11,6 +11,8 @@ interface BarcodesPageProps {
   token: string;
   user: AuthUser;
   settings: StoreSettings;
+  preselectedProductId?: number | null;
+  onNavigateToInventory?: () => void;
 }
 
 interface LabelQueueItem {
@@ -40,7 +42,13 @@ function BarcodeGraphic({ value }: { value: string }) {
   );
 }
 
-export function BarcodesPage({ token, user, settings }: BarcodesPageProps) {
+export function BarcodesPage({
+  token,
+  user,
+  settings,
+  preselectedProductId = null,
+  onNavigateToInventory,
+}: BarcodesPageProps) {
   const [products, setProducts] = useState<Product[]>([]);
   const [search, setSearch] = useState('');
   const [queue, setQueue] = useState<LabelQueueItem[]>([]);
@@ -67,15 +75,18 @@ export function BarcodesPage({ token, user, settings }: BarcodesPageProps) {
         const res = await apiService.products.list(token);
         setProducts(res.products);
         if (res.products.length > 0) {
-          const first = res.products[0];
+          const target =
+            (preselectedProductId !== null &&
+              res.products.find((p) => p.id === preselectedProductId)) ||
+            res.products[0];
           setQueue([
             {
-              key: String(first.id),
-              barcode: first.barcode,
-              name: first.name,
-              size: first.size,
-              colour: first.colour,
-              price: first.sellingPrice,
+              key: String(target.id),
+              barcode: target.barcode,
+              name: target.name,
+              size: target.size,
+              colour: target.colour,
+              price: target.sellingPrice,
               copies: Math.max(1, Math.min(100, labelPrinterCfg?.copiesPerLabel ?? 4)),
             },
           ]);
@@ -86,6 +97,27 @@ export function BarcodesPage({ token, user, settings }: BarcodesPageProps) {
     }
     load();
   }, [token]);
+
+  useEffect(() => {
+    if (preselectedProductId === null || products.length === 0) return;
+    const target = products.find((p) => p.id === preselectedProductId);
+    if (!target) return;
+    setQueue((prev) => {
+      if (prev.some((q) => q.key === String(target.id))) return prev;
+      return [
+        {
+          key: String(target.id),
+          barcode: target.barcode,
+          name: target.name,
+          size: target.size,
+          colour: target.colour,
+          price: target.sellingPrice,
+          copies: defaultLabelCopies,
+        },
+        ...prev,
+      ];
+    });
+  }, [preselectedProductId, products, defaultLabelCopies]);
 
   const filteredProducts = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -151,53 +183,65 @@ export function BarcodesPage({ token, user, settings }: BarcodesPageProps) {
           </p>
         </div>
 
-        {canPrint && (
-          <div className="flex items-center gap-2 self-start sm:self-auto">
-            {latestLabelJob && (
-              <span
-                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium ${
-                  latestLabelJob.status === 'failed'
-                    ? 'border-red-200 bg-red-50 text-red-700'
-                    : latestLabelJob.status === 'completed'
-                      ? 'border-green-200 bg-green-50 text-green-700'
-                      : 'border-[#C7DFF2] bg-[#EAF3FA] text-[#173B57]'
-                }`}
-              >
-                <span>
-                  {latestLabelJob.status === 'printing'
-                    ? 'Printing labels...'
-                    : latestLabelJob.status === 'completed'
-                      ? `Sent via ${latestLabelJob.transportUsed}`
-                      : latestLabelJob.errorMessage || 'Label print failed'}
-                </span>
-                {latestLabelJob.status === 'failed' && (
-                  <button
-                    type="button"
-                    onClick={() => retryJob(latestLabelJob.id)}
-                    className="inline-flex items-center gap-0.5 font-semibold underline"
-                  >
-                    <RefreshCw className="h-3 w-3" />
-                    Retry
-                  </button>
-                )}
-              </span>
-            )}
+        <div className="flex items-center gap-2 self-start sm:self-auto">
+          {onNavigateToInventory && (
             <button
               type="button"
-              onClick={() =>
-                void enqueueLabelPrint(queue, settings, {
-                  title: `${expandedLabels.length} Garment Barcode Label(s)`,
-                  allowBrowserFallback: true,
-                })
-              }
-              disabled={expandedLabels.length === 0}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#2878B5] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#1f6397] transition-colors disabled:opacity-50 whitespace-nowrap shrink-0 shadow-xs"
+              onClick={onNavigateToInventory}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#DCE3EC] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#173B57] hover:bg-[#EAF3FA] transition-colors"
             >
-              <Printer className="h-3.5 w-3.5" />
-              <span>Print {expandedLabels.length} Barcode Labels</span>
+              <span>View Inventory</span>
             </button>
-          </div>
-        )}
+          )}
+
+          {canPrint && (
+            <div className="flex items-center gap-2">
+              {latestLabelJob && (
+                <span
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium ${
+                    latestLabelJob.status === 'failed'
+                      ? 'border-red-200 bg-red-50 text-red-700'
+                      : latestLabelJob.status === 'completed'
+                        ? 'border-green-200 bg-green-50 text-green-700'
+                        : 'border-[#C7DFF2] bg-[#EAF3FA] text-[#173B57]'
+                  }`}
+                >
+                  <span>
+                    {latestLabelJob.status === 'printing'
+                      ? 'Printing labels...'
+                      : latestLabelJob.status === 'completed'
+                        ? `Sent via ${latestLabelJob.transportUsed}`
+                        : latestLabelJob.errorMessage || 'Label print failed'}
+                  </span>
+                  {latestLabelJob.status === 'failed' && (
+                    <button
+                      type="button"
+                      onClick={() => retryJob(latestLabelJob.id)}
+                      className="inline-flex items-center gap-0.5 font-semibold underline"
+                    >
+                      <RefreshCw className="h-3 w-3" />
+                      Retry
+                    </button>
+                  )}
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={() =>
+                  void enqueueLabelPrint(queue, settings, {
+                    title: `${expandedLabels.length} Garment Barcode Label(s)`,
+                    allowBrowserFallback: true,
+                  })
+                }
+                disabled={expandedLabels.length === 0}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#2878B5] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#1f6397] transition-colors disabled:opacity-50 whitespace-nowrap shrink-0 shadow-xs"
+              >
+                <Printer className="h-3.5 w-3.5" />
+                <span>Print {expandedLabels.length} Barcode Labels</span>
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
       <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-1.5">

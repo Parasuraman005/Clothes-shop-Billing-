@@ -28,6 +28,7 @@ interface DashboardPageProps {
   onNavigate: (module: ModuleKey) => void;
   onOpenSalesForDate: (isoDate: string) => void;
   onOpenReportsForRange: (from: string, to: string) => void;
+  onOpenLowStockInventory?: () => void;
 }
 
 interface CardVisualMeta {
@@ -97,6 +98,7 @@ export function DashboardPage({
   onNavigate,
   onOpenSalesForDate,
   onOpenReportsForRange,
+  onOpenLowStockInventory,
 }: DashboardPageProps) {
   const configuredCards =
     settings.pageConfig?.dashboardCards?.length > 0
@@ -182,9 +184,20 @@ export function DashboardPage({
             </span>
             <span>
               Low Stock Items:{' '}
-              <strong className={`font-semibold ${summary.lowStockCount > 0 ? 'text-orange-600' : 'text-green-600'}`}>
-                {summary.lowStockCount}
-              </strong>
+              {summary.lowStockCount > 0 && onOpenLowStockInventory ? (
+                <button
+                  type="button"
+                  onClick={onOpenLowStockInventory}
+                  className="font-semibold text-orange-600 hover:underline cursor-pointer"
+                  title="View low stock items in Inventory"
+                >
+                  {summary.lowStockCount}
+                </button>
+              ) : (
+                <strong className={`font-semibold ${summary.lowStockCount > 0 ? 'text-orange-600' : 'text-green-600'}`}>
+                  {summary.lowStockCount}
+                </strong>
+              )}
             </span>
           </div>
         )}

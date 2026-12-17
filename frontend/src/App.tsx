@@ -96,6 +96,8 @@ export default function App() {
     return { from: shiftLocalDaysISO(-29, today), to: today };
   });
   const [invoiceDateFilter, setInvoiceDateFilter] = useState<string | null>(null);
+  const [inventoryInitialLowStock, setInventoryInitialLowStock] = useState<boolean>(false);
+  const [barcodePreselectedProductId, setBarcodePreselectedProductId] = useState<number | null>(null);
 
   const pendingLandingRef = useRef(false);
 
@@ -218,6 +220,8 @@ export default function App() {
     setSalesShowAllDates(false);
     setReportDateRange({ from: shiftLocalDaysISO(-29, liveToday), to: liveToday });
     setInvoiceDateFilter(null);
+    setInventoryInitialLowStock(false);
+    setBarcodePreselectedProductId(null);
     setActiveModule('dashboard');
   }
 
@@ -298,7 +302,8 @@ export default function App() {
         case 'billing_tab_2':
         case 'billing_tab_3':
         case 'billing_tab_4':
-        case 'billing_tab_5': {
+        case 'billing_tab_5':
+        case 'billing_tab_6': {
           if (userHasModuleAccess(user, 'billing')) {
             e.preventDefault();
             const tabNum = Number(matched.id.replace('billing_tab_', '')) as BillingTabId;
@@ -311,7 +316,7 @@ export default function App() {
           if (userHasModuleAccess(user, 'billing')) {
             e.preventDefault();
             setActiveModule('billing');
-            setActiveBillingTab((prev) => ((prev % 5) + 1) as BillingTabId);
+            setActiveBillingTab((prev) => ((prev % 6) + 1) as BillingTabId);
           }
           break;
         }
@@ -388,6 +393,8 @@ export default function App() {
         selectedDate={selectedDate}
         onNavigate={(mod) => {
           if (userHasModuleAccess(user, mod)) {
+            if (mod === 'inventory') setInventoryInitialLowStock(false);
+            if (mod === 'barcodes') setBarcodePreselectedProductId(null);
             setActiveModule(mod);
           }
         }}
@@ -412,9 +419,16 @@ export default function App() {
               summary={dashboardSummary}
               todayISO={todayISO}
               selectedDate={selectedDate}
-              onNavigate={(mod) => setActiveModule(mod)}
+              onNavigate={(mod) => {
+                if (mod === 'inventory') setInventoryInitialLowStock(false);
+                setActiveModule(mod);
+              }}
               onOpenSalesForDate={openSalesForDate}
               onOpenReportsForRange={openReportsForRange}
+              onOpenLowStockInventory={() => {
+                setInventoryInitialLowStock(true);
+                setActiveModule('inventory');
+              }}
             />
           )}
 
@@ -446,6 +460,12 @@ export default function App() {
               token={token}
               user={user}
               settings={settings}
+              initialLowStock={inventoryInitialLowStock}
+              onNavigateToBarcodes={(productId) => {
+                setInventoryInitialLowStock(false);
+                setBarcodePreselectedProductId(productId ?? null);
+                setActiveModule('barcodes');
+              }}
               onInventoryChanged={() => refreshDashboardAndSettings(token)}
             />
           )}
@@ -499,11 +519,31 @@ export default function App() {
               dateTo={reportDateRange.to}
               onDateRangeChange={(from, to) => setReportDateRange({ from, to })}
               onOpenSalesForDate={openSalesForDate}
+              onOpenLowStockInventory={() => {
+                setInventoryInitialLowStock(true);
+                setActiveModule('inventory');
+              }}
+              onNavigate={(mod) => {
+                if (userHasModuleAccess(user, mod)) {
+                  if (mod === 'inventory') setInventoryInitialLowStock(false);
+                  if (mod === 'barcodes') setBarcodePreselectedProductId(null);
+                  setActiveModule(mod);
+                }
+              }}
             />
           )}
 
           {effectiveModule === 'barcodes' && (
-            <BarcodesPage token={token} user={user} settings={settings} />
+            <BarcodesPage
+              token={token}
+              user={user}
+              settings={settings}
+              preselectedProductId={barcodePreselectedProductId}
+              onNavigateToInventory={() => {
+                setInventoryInitialLowStock(false);
+                setActiveModule('inventory');
+              }}
+            />
           )}
 
           {effectiveModule === 'settings' && (

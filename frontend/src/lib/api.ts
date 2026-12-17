@@ -2,6 +2,7 @@ import type {
   AuthUser,
   Bill,
   Customer,
+  DailyAccountRecord,
   DashboardSummary,
   HardwarePrinterDevice,
   PaymentMode,
@@ -9,6 +10,8 @@ import type {
   Product,
   ProductCategory,
   ReportsData,
+  ReturnBill,
+  ReturnEligibleBillItem,
   SalesRepOption,
   SalesRepresentative,
   StoreSettings,
@@ -315,6 +318,8 @@ export const apiService = {
       const q = sp.toString() ? `?${sp.toString()}` : '';
       return apiRequest<{ bills: Bill[] }>(`/api/bills${q}`, { token });
     },
+    get: (token: string, id: number) =>
+      apiRequest<{ bill: Bill }>(`/api/bills/${id}`, { token }),
     create: (token: string, body: Record<string, unknown>, idempotencyKey?: string) =>
       apiRequest<{ bill: Bill }>('/api/bills', {
         method: 'POST',
@@ -329,6 +334,29 @@ export const apiService = {
     ) => apiRequest<{ bill: Bill }>(`/api/bills/${id}`, { method: 'PUT', token, body }),
     remove: (token: string, id: number) =>
       apiRequest<{ ok: boolean }>(`/api/bills/${id}`, { method: 'DELETE', token }),
+  },
+  returns: {
+    searchEligible: (token: string, search: string) =>
+      apiRequest<{ items: ReturnEligibleBillItem[] }>(
+        `/api/returns/eligible-items?search=${encodeURIComponent(search)}`,
+        { token }
+      ),
+    list: (token: string, params?: { date?: string; search?: string }) => {
+      const sp = new URLSearchParams();
+      if (params?.date) sp.set('date', params.date);
+      if (params?.search) sp.set('search', params.search);
+      const q = sp.toString() ? `?${sp.toString()}` : '';
+      return apiRequest<{ returns: ReturnBill[] }>(`/api/returns${q}`, { token });
+    },
+    get: (token: string, id: number) =>
+      apiRequest<{ returnBill: ReturnBill }>(`/api/returns/${id}`, { token }),
+    create: (token: string, body: Record<string, unknown>, idempotencyKey?: string) =>
+      apiRequest<{ returnBill: ReturnBill }>('/api/returns', {
+        method: 'POST',
+        token,
+        body,
+        idempotencyKey,
+      }),
   },
   invoices: {
     list: (token: string) => apiRequest<{ invoices: SupplierInvoice[] }>('/api/invoices', { token }),
@@ -367,5 +395,23 @@ export const apiService = {
       const sp = new URLSearchParams({ dateFrom, dateTo });
       return apiRequest<{ report: ReportsData }>(`/api/reports?${sp.toString()}`, { token });
     },
+    listDailyAccounts: (token: string, dateFrom?: string, dateTo?: string) => {
+      const sp = new URLSearchParams();
+      if (dateFrom) sp.set('dateFrom', dateFrom);
+      if (dateTo) sp.set('dateTo', dateTo);
+      const q = sp.toString() ? `?${sp.toString()}` : '';
+      return apiRequest<{ records: DailyAccountRecord[] }>(`/api/reports/daily-accounts${q}`, {
+        token,
+      });
+    },
+    saveDailyAccount: (
+      token: string,
+      date: string,
+      body: { openingBalance: number; expenses: number; denoms: Record<number, string> }
+    ) =>
+      apiRequest<{ record: DailyAccountRecord }>(
+        `/api/reports/daily-accounts/${encodeURIComponent(date)}`,
+        { method: 'PUT', token, body }
+      ),
   },
 };

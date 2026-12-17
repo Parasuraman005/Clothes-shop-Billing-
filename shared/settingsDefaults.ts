@@ -190,6 +190,7 @@ export const DEFAULT_SHORTCUTS: ShortcutBinding[] = [
   { id: 'billing_tab_3', label: 'Switch to Billing Cart 3', category: 'Billing & Carts', combo: 'Alt+3', targetModule: 'billing' },
   { id: 'billing_tab_4', label: 'Switch to Billing Cart 4', category: 'Billing & Carts', combo: 'Alt+4', targetModule: 'billing' },
   { id: 'billing_tab_5', label: 'Switch to Billing Cart 5', category: 'Billing & Carts', combo: 'Alt+5', targetModule: 'billing' },
+  { id: 'billing_tab_6', label: 'Switch to Billing Cart 6', category: 'Billing & Carts', combo: 'Alt+6', targetModule: 'billing' },
   { id: 'billing_next_tab', label: 'Cycle Next Billing Cart', category: 'Billing & Carts', combo: 'Alt+Tab', targetModule: 'billing' },
   { id: 'inventory_add_product', label: 'Add New Product (Inventory)', category: 'Actions', combo: 'Alt+P', targetModule: 'inventory' },
   { id: 'inventory_scan_barcode', label: 'Focus Barcode Scanner Studio', category: 'Actions', combo: 'Alt+V', targetModule: 'barcodes' },

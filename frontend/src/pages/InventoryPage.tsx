@@ -23,14 +23,24 @@ interface InventoryPageProps {
   token: string;
   user: AuthUser;
   settings: StoreSettings;
+  initialLowStock?: boolean;
+  onNavigateToBarcodes?: (productId?: number) => void;
   onInventoryChanged: () => void;
 }
 
-export function InventoryPage({ token, user, settings, onInventoryChanged }: InventoryPageProps) {
+export function InventoryPage({
+  token,
+  user,
+  settings,
+  initialLowStock = false,
+  onNavigateToBarcodes,
+  onInventoryChanged,
+}: InventoryPageProps) {
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('All');
+  const [lowStockFilter, setLowStockFilter] = useState(initialLowStock);
   const [error, setError] = useState('');
 
   // In-place subView navigation for Add / Edit Product page
@@ -62,6 +72,10 @@ export function InventoryPage({ token, user, settings, onInventoryChanged }: Inv
   }
 
   useEffect(() => {
+    setLowStockFilter(initialLowStock);
+  }, [initialLowStock]);
+
+  useEffect(() => {
     loadProducts();
   }, [token]);
 
@@ -84,8 +98,10 @@ export function InventoryPage({ token, user, settings, onInventoryChanged }: Inv
 
   const filteredProducts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
+    const threshold = settings.lowStockThreshold ?? 5;
     return products.filter((p) => {
       if (categoryFilter !== 'All' && p.category !== categoryFilter) return false;
+      if (lowStockFilter && p.availableQty > threshold) return false;
       if (!q) return true;
       return (
         p.productCode.toLowerCase().includes(q) ||
@@ -97,7 +113,7 @@ export function InventoryPage({ token, user, settings, onInventoryChanged }: Inv
         p.brand.toLowerCase().includes(q)
       );
     });
-  }, [products, searchQuery, categoryFilter]);
+  }, [products, searchQuery, categoryFilter, lowStockFilter, settings.lowStockThreshold]);
 
   function openAddPage() {
     setEditingProduct(null);
@@ -176,22 +192,47 @@ export function InventoryPage({ token, user, settings, onInventoryChanged }: Inv
     <div className="h-full flex flex-col gap-2">
       {/* Compact Page Header */}
       <div className="shrink-0 bg-white rounded-xl border border-[#DCE3EC] px-4 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-        <div className="flex items-baseline gap-3">
+        <div className="flex items-center gap-3">
           <h2 className="text-base font-bold text-[#173B57]">Inventory Section</h2>
           <span className="hidden md:inline text-xs font-normal text-[#5A6B7F]">
             Manage garment SKUs, pricing, sizing, colour variants, and live stock
           </span>
         </div>
-        {canAdd && (
+        <div className="flex items-center gap-2 self-start sm:self-auto">
           <button
             type="button"
-            onClick={openAddPage}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[#2878B5] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#1f6397] transition-colors whitespace-nowrap shrink-0 self-start sm:self-auto shadow-xs"
+            onClick={() => setLowStockFilter((prev) => !prev)}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors ${
+              lowStockFilter
+                ? 'bg-orange-600 text-white border-orange-600 shadow-xs'
+                : 'bg-white border-[#DCE3EC] text-[#5A6B7F] hover:bg-[#EAF3FA]'
+            }`}
           >
-            <Plus className="h-3.5 w-3.5" />
-            <span>Add Product</span>
+            <AlertTriangle className="h-3.5 w-3.5" />
+            <span>{lowStockFilter ? 'Low Stock Only (Active)' : 'Filter Low Stock'}</span>
           </button>
-        )}
+
+          {onNavigateToBarcodes && (
+            <button
+              type="button"
+              onClick={() => onNavigateToBarcodes()}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#DCE3EC] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#173B57] hover:bg-[#EAF3FA] transition-colors"
+            >
+              <span>Barcode Studio</span>
+            </button>
+          )}
+
+          {canAdd && (
+            <button
+              type="button"
+              onClick={openAddPage}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#2878B5] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#1f6397] transition-colors whitespace-nowrap shrink-0 shadow-xs"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>Add Product</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {error && (
@@ -477,6 +518,20 @@ export function InventoryPage({ token, user, settings, onInventoryChanged }: Inv
                   >
                     <Printer className="h-3.5 w-3.5 text-[#2878B5]" />
                     <span>Print Label</span>
+                  </button>
+                )}
+                {canPrintBarcodes && onNavigateToBarcodes && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const targetId = viewingProduct.id;
+                      setLabelNotice('');
+                      setViewingProduct(null);
+                      onNavigateToBarcodes(targetId);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#DCE3EC] bg-white px-3.5 py-2 text-xs font-semibold text-[#173B57] hover:bg-[#EAF3FA]"
+                  >
+                    <span>Open in Barcode Studio</span>
                   </button>
                 )}
                 <button

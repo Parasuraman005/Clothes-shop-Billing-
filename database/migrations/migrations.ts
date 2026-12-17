@@ -72,6 +72,9 @@ export function runMigrations(db: Database.Database): void {
   if (!billCols.has('customer_id')) {
     db.exec(`ALTER TABLE bills ADD COLUMN customer_id INTEGER REFERENCES customers(id) ON DELETE SET NULL`);
   }
+  if (!billCols.has('returned_amount')) {
+    db.exec(`ALTER TABLE bills ADD COLUMN returned_amount REAL NOT NULL DEFAULT 0`);
+  }
 
   const billItemCols = getCols(db, 'bill_items');
   if (!billItemCols.has('category')) {
@@ -79,6 +82,9 @@ export function runMigrations(db: Database.Database): void {
   }
   if (!billItemCols.has('gst_rate')) {
     db.exec(`ALTER TABLE bill_items ADD COLUMN gst_rate TEXT NOT NULL DEFAULT '5'`);
+  }
+  if (!billItemCols.has('returned_qty')) {
+    db.exec(`ALTER TABLE bill_items ADD COLUMN returned_qty INTEGER NOT NULL DEFAULT 0`);
   }
   db.exec(`
     UPDATE bill_items
@@ -187,6 +193,11 @@ export function runMigrations(db: Database.Database): void {
     CREATE UNIQUE INDEX IF NOT EXISTS idx_bills_idempotency ON bills(idempotency_key) WHERE idempotency_key IS NOT NULL;
     CREATE INDEX IF NOT EXISTS idx_bill_items_bill_id ON bill_items(bill_id);
     CREATE INDEX IF NOT EXISTS idx_bill_items_product_id ON bill_items(product_id);
+    CREATE INDEX IF NOT EXISTS idx_returns_date ON returns(return_date);
+    CREATE INDEX IF NOT EXISTS idx_returns_original_bill ON returns(original_bill_id);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_returns_idempotency ON returns(idempotency_key) WHERE idempotency_key IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_return_items_return_id ON return_items(return_id);
+    CREATE INDEX IF NOT EXISTS idx_return_items_bill_item_id ON return_items(original_bill_item_id);
     CREATE INDEX IF NOT EXISTS idx_invoices_date ON invoices(invoice_date);
     CREATE INDEX IF NOT EXISTS idx_invoices_status ON invoices(payment_status);
     CREATE INDEX IF NOT EXISTS idx_invoices_grn ON invoices(grn_number);

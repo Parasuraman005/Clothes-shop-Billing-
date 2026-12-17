@@ -17,6 +17,7 @@ export * from './queries/customerQueries.ts';
 export * from './queries/categoryQueries.ts';
 export * from './queries/productQueries.ts';
 export * from './queries/billQueries.ts';
+export * from './queries/returnQueries.ts';
 export * from './queries/invoiceQueries.ts';
 export * from './queries/reportQueries.ts';
 export * from './queries/apiKeyQueries.ts';

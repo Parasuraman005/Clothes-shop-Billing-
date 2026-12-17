@@ -40,6 +40,7 @@ export const FUNCTIONAL_PERMISSION_GROUPS: Array<{
       { key: 'createBills', label: 'Create Bills' },
       { key: 'editBills', label: 'Edit Bills' },
       { key: 'deleteBills', label: 'Delete Bills' },
+      { key: 'processReturns', label: 'Process Return Sales' },
       { key: 'applyDiscounts', label: 'Apply Discounts' },
     ],
   },

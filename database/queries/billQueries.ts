@@ -1,5 +1,5 @@
 import { getLocalTodayISO } from '../../shared/dateUtils.ts';
-import type { Bill, BillItem, PaymentMode } from '../../shared/types.ts';
+import type { Bill, BillItem, BillLinkedReturnSummary, PaymentMode, ReturnType } from '../../shared/types.ts';
 import { db } from '../config/connection.ts';
 import { logAudit } from './auditQueries.ts';
 import { upsertCustomerForBill } from './customerQueries.ts';
@@ -7,7 +7,14 @@ import { getProductById } from './productQueries.ts';
 import { verifySalesRepresentativeInDb, type PasswordVerifier } from './salesRepQueries.ts';
 import { getSettings } from './settingsQueries.ts';
 
-function mapBillRow(row: Record<string, unknown>, items: BillItem[]): Bill {
+function mapBillRow(
+  row: Record<string, unknown>,
+  items: BillItem[],
+  linkedReturns: BillLinkedReturnSummary[] = []
+): Bill {
+  const totalAmount = Number(row.total_amount);
+  const returnedAmount = Number(row.returned_amount || 0);
+  const netAmount = Number(Math.max(0, totalAmount - returnedAmount).toFixed(2));
   return {
     id: Number(row.id),
     billNumber: String(row.bill_number),
@@ -20,7 +27,10 @@ function mapBillRow(row: Record<string, unknown>, items: BillItem[]): Bill {
     subtotal: Number(row.subtotal),
     taxAmount: Number(row.tax_amount),
     discountAmount: Number(row.discount_amount),
-    totalAmount: Number(row.total_amount),
+    totalAmount,
+    returnedAmount,
+    netAmount,
+    linkedReturns,
     paymentMode: row.payment_mode as PaymentMode,
     salesRepId: Number(row.sales_rep_id),
     salesRepName: String(row.sales_rep_name),
@@ -41,6 +51,7 @@ function mapBillItemRow(r: Record<string, unknown>): BillItem {
     colour: String(r.colour || ''),
     rate: Number(r.rate),
     quantity: Number(r.quantity),
+    returnedQty: Number(r.returned_qty || 0),
     amount: Number(r.amount),
   };
 }
@@ -87,10 +98,55 @@ function getBillItemsByBillIds(billIds: number[]): Map<number, BillItem[]> {
   return map;
 }
 
+function getLinkedReturnsByBillIds(billIds: number[]): Map<number, BillLinkedReturnSummary[]> {
+  const map = new Map<number, BillLinkedReturnSummary[]>();
+  if (billIds.length === 0) return map;
+
+  const placeholders = billIds.map(() => '?').join(', ');
+  const rows = db
+    .prepare(`
+      SELECT DISTINCT
+        COALESCE(ri.original_bill_id, r.original_bill_id) AS bill_id,
+        r.id,
+        r.return_bill_number,
+        r.return_date,
+        r.return_type,
+        r.adjust_original_bill,
+        r.total_return_amount,
+        r.refund_mode,
+        r.reason
+      FROM returns r
+      LEFT JOIN return_items ri ON ri.return_id = r.id
+      WHERE COALESCE(ri.original_bill_id, r.original_bill_id) IN (${placeholders})
+      ORDER BY r.id DESC
+    `)
+    .all(...billIds) as Record<string, unknown>[];
+
+  for (const row of rows) {
+    const bId = Number(row.bill_id);
+    if (!bId) continue;
+    const summary: BillLinkedReturnSummary = {
+      id: Number(row.id),
+      returnBillNumber: String(row.return_bill_number),
+      returnDate: String(row.return_date),
+      returnType: String(row.return_type) as ReturnType,
+      adjustOriginalBill: Number(row.adjust_original_bill) === 1,
+      totalReturnAmount: Number(row.total_return_amount),
+      refundMode: String(row.refund_mode) as PaymentMode,
+      reason: String(row.reason || ''),
+    };
+    const list = map.get(bId);
+    if (list) list.push(summary);
+    else map.set(bId, [summary]);
+  }
+  return map;
+}
+
 export function getBillById(id: number): Bill | null {
   const row = db.prepare('SELECT * FROM bills WHERE id = ?').get(id) as Record<string, unknown> | undefined;
   if (!row) return null;
-  return mapBillRow(row, getBillItems(id));
+  const linked = getLinkedReturnsByBillIds([id]).get(id) || [];
+  return mapBillRow(row, getBillItems(id), linked);
 }
 
 export function listBills(filters: {
@@ -128,8 +184,12 @@ export function listBills(filters: {
       .all(...params) as Record<string, unknown>[];
   }
 
-  const itemsByBillId = getBillItemsByBillIds(rows.map((r) => Number(r.id)));
-  return rows.map((row) => mapBillRow(row, itemsByBillId.get(Number(row.id)) || []));
+  const billIds = rows.map((r) => Number(r.id));
+  const itemsByBillId = getBillItemsByBillIds(billIds);
+  const returnsByBillId = getLinkedReturnsByBillIds(billIds);
+  return rows.map((row) =>
+    mapBillRow(row, itemsByBillId.get(Number(row.id)) || [], returnsByBillId.get(Number(row.id)) || [])
+  );
 }
 
 export function countBills(filters: { date?: string; search?: string }): number {

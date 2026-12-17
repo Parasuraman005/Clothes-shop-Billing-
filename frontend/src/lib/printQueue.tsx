@@ -9,6 +9,7 @@ import {
 } from 'react';
 import {
   buildEscPosReceiptBytes,
+  buildEscPosReturnReceiptBytes,
   buildEscPosTestSlipBytes,
   buildLabelCommandBytes,
   type LabelPrintPayloadItem,
@@ -27,6 +28,7 @@ import type {
   PrintJobKind,
   PrintQueueJob,
   PrinterHardwareStatus,
+  ReturnBill,
   StoreSettings,
 } from '../types.ts';
 
@@ -37,6 +39,7 @@ interface PrintDispatchRequest {
   copies: number;
   settings: StoreSettings;
   bill?: Bill;
+  returnBill?: ReturnBill;
   labels?: LabelPrintPayloadItem[];
   allowBrowserFallback?: boolean;
 }
@@ -62,6 +65,11 @@ interface PrintQueueContextValue {
   disconnectPrinter: (device: HardwarePrinterDevice) => Promise<void>;
   enqueueReceiptPrint: (
     bill: Bill,
+    settings: StoreSettings,
+    options?: { reason?: 'auto' | 'manual' | 'reprint'; allowBrowserFallback?: boolean }
+  ) => Promise<PrintQueueJob>;
+  enqueueReturnReceiptPrint: (
+    returnBill: ReturnBill,
     settings: StoreSettings,
     options?: { reason?: 'auto' | 'manual' | 'reprint'; allowBrowserFallback?: boolean }
   ) => Promise<PrintQueueJob>;
@@ -244,7 +252,8 @@ export function PrintQueueProvider({
       }
 
       try {
-        const isBillingRole = req.kind === 'receipt' || req.kind === 'test_billing';
+        const isBillingRole =
+          req.kind === 'receipt' || req.kind === 'return_receipt' || req.kind === 'test_billing';
         const escPosDisabled = isBillingRole && req.settings.printerConfig.billingPrinter.escPosEnabled === false;
         const isSystemLabelSheet =
           !isBillingRole &&
@@ -272,6 +281,8 @@ export function PrintQueueProvider({
         let payloadBytes: Uint8Array;
         if (req.kind === 'receipt' && req.bill) {
           payloadBytes = buildEscPosReceiptBytes(req.bill, req.settings);
+        } else if (req.kind === 'return_receipt' && req.returnBill) {
+          payloadBytes = buildEscPosReturnReceiptBytes(req.returnBill, req.settings);
         } else if (req.kind === 'test_billing') {
           payloadBytes = buildEscPosTestSlipBytes(
             req.settings,
@@ -421,6 +432,30 @@ export function PrintQueueProvider({
     [enqueueRequest]
   );
 
+  const enqueueReturnReceiptPrint = useCallback(
+    async (
+      returnBill: ReturnBill,
+      settingsArg: StoreSettings,
+      options?: { reason?: 'auto' | 'manual' | 'reprint'; allowBrowserFallback?: boolean }
+    ) => {
+      const reason = options?.reason || 'manual';
+      const dedupeKey =
+        reason === 'auto'
+          ? `return:${returnBill.id}:auto`
+          : `return:${returnBill.id}:${reason}:${Math.floor(Date.now() / 3000)}`;
+      return enqueueRequest({
+        kind: 'return_receipt',
+        title: `Return Bill ${returnBill.returnBillNumber} (${returnBill.customerName})`,
+        dedupeKey,
+        copies: settingsArg.printerConfig?.billingPrinter?.copies || 1,
+        settings: settingsArg,
+        returnBill,
+        allowBrowserFallback: options?.allowBrowserFallback ?? true,
+      });
+    },
+    [enqueueRequest]
+  );
+
   const enqueueLabelPrint = useCallback(
     async (
       items: LabelPrintPayloadItem[],
@@ -497,6 +532,7 @@ export function PrintQueueProvider({
         testPrinter,
         disconnectPrinter,
         enqueueReceiptPrint,
+        enqueueReturnReceiptPrint,
         enqueueLabelPrint,
         enqueueTestPrint,
         retryJob,
