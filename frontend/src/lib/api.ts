@@ -400,7 +400,7 @@ export const apiService = {
       if (dateFrom) sp.set('dateFrom', dateFrom);
       if (dateTo) sp.set('dateTo', dateTo);
       const q = sp.toString() ? `?${sp.toString()}` : '';
-      return apiRequest<{ records: DailyAccountRecord[] }>(`/api/reports/daily-accounts${q}`, {
+      return apiRequest<{ accounts: DailyAccountRecord[] }>(`/api/reports/daily-accounts${q}`, {
         token,
       });
     },
@@ -409,7 +409,7 @@ export const apiService = {
       date: string,
       body: { openingBalance: number; expenses: number; denoms: Record<number, string> }
     ) =>
-      apiRequest<{ record: DailyAccountRecord }>(
+      apiRequest<{ account: DailyAccountRecord }>(
         `/api/reports/daily-accounts/${encodeURIComponent(date)}`,
         { method: 'PUT', token, body }
       ),

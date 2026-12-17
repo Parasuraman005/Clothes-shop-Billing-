@@ -1,66 +1,57 @@
 # Technical Requirements Document (TRD)
 
 **Application:** ThreadLine Retail POS — Clothing Store Billing & Inventory Management Web Application  
-**Version:** 1.0.0  
-**Author Credit:** Developed and Designed by Parasuraman  
+**Version:** `1.2.0`  
+**Author Credit:** Developed and Designed by Parasuraman
 
 ---
 
 ## 1. Project Technical Overview
 
-ThreadLine Retail POS is a full-stack, single-page web application (SPA) built for clothing retail operations. It unifies point-of-sale (POS) checkout, garment inventory management, supplier purchase invoice tracking, daily sales history, staff and sales representative credential management, financial/inventory reporting, Code 128B barcode label printing, and dynamic store settings.
-
-The system runs on a monolithic Node.js + Express server (`server.ts`) that mounts Vite's middleware in development and serves the compiled static bundle (`dist/`) in production, backed by an embedded relational SQLite database (`data/store.db`) accessed synchronously through `better-sqlite3`.
+ThreadLine Retail POS is a three-layer full-stack TypeScript single-page web application (SPA) built for clothing retail operations:
+- **Frontend (`frontend/`):** React 19 + Tailwind CSS v4 + Vite 8 SPA.
+- **Backend (`backend/`):** Modular Express 4 REST API running on Node.js via `tsx`, mounting Vite middleware in development and serving compiled static assets (`dist/`) in production.
+- **Database (`database/`):** Embedded relational SQLite 3 database (`./data/store.db` or `DB_PATH`) accessed synchronously via `better-sqlite3` with WAL journaling, foreign key enforcement, and ACID `db.transaction(...)` blocks.
+- **Shared (`shared/`):** Pure TypeScript domain models, RBAC permission defaults, store/printer/shortcut defaults, ESC/POS & label command generators, and local date utilities.
 
 ---
 
-## 2. Technology Stack
+## 2. Technology Stack (`package.json`)
 
-### 2.1 Currently Implemented Stack
+### 2.1 Production Dependencies
 
-| Layer | Technology / Tool | Version / Details | Purpose in Application |
+| Layer | Package | Version | Purpose in Application |
 | :--- | :--- | :--- | :--- |
-| **Frontend UI** | React | `^19.0.1` | Component-driven SPA rendering and in-memory state management |
-| **Frontend DOM** | React DOM | `^19.0.1` | Browser DOM mounting (`src/main.tsx`) |
-| **Language** | TypeScript | `^7.0.2` | Strict static typing across client (`src/`) and server (`server.ts`, `server/`) |
-| **Styling** | Tailwind CSS + `@tailwindcss/vite` | `^4.3.3` | Utility-first styling, responsive grid layouts, and `@media print` receipt/barcode stylesheets (`src/index.css`) |
-| **Iconography** | `lucide-react` | `^0.546.0` | UI affordance icons across navigation, POS, tables, and modals |
-| **Build Tool** | Vite + `@vitejs/plugin-react` | `^8.3.0` / `^6.1.1` | Fast ES module bundling, asset copying (`src/assets` to `dist/src/assets`), and dev middleware |
-| **Backend Runtime** | Node.js + Express | Express `^4.21.2` | RESTful JSON API (`/api/*`), authentication middleware, and static/Vite serving |
-| **Server TypeScript Runner** | `tsx` | `^4.21.0` | Direct execution of `server.ts` (`npm run dev`, `npm start`) |
-| **Database Engine** | SQLite via `better-sqlite3` | `^13.2.0` | ACID-compliant embedded relational database with WAL journaling and foreign key enforcement |
-| **Cryptography** | Node.js built-in `crypto` | Node `22.x` stdlib | Salted `scryptSync` password hashing, `timingSafeEqual` checks, and HMAC-SHA256 Bearer tokens |
-| **Environment Loader** | `dotenv` | `^17.2.3` | Loads environment configuration into `process.env` |
+| **Frontend UI** | `react`, `react-dom` | `^19.0.1` | Component-driven SPA rendering (`frontend/src/main.tsx`) |
+| **Styling** | `tailwindcss`, `@tailwindcss/vite` | `^4.3.3` | Utility-first styling, CSS theme variables, and `@media print` receipt/barcode stylesheets |
+| **Iconography** | `lucide-react` | `^0.546.0` | UI icons across navigation, POS, tables, reports, and modals |
+| **Bundler** | `vite`, `@vitejs/plugin-react` | `^8.3.0` / `^6.1.1` | ES module bundling (`root: frontend/`, `outDir: dist/`), dev middleware, asset & SEO build hooks |
+| **Backend Server** | `express` | `^4.21.2` | Modular REST API (`/api/*`), security headers, CORS, rate limiting, and static/Vite serving |
+| **Database Engine** | `better-sqlite3` | `^13.2.0` | Synchronous, ACID-compliant embedded SQLite driver |
+| **Environment** | `dotenv` | `^17.2.3` | Loads root `/.env` into `process.env` at server startup |
 
-### 2.2 Internal Build Tooling Dependencies
+### 2.2 Development Dependencies
 
-Unused template dependencies (`@google/genai`, `motion`, `autoprefixer`) have been removed from `package.json`. Only Vite's internal bundling devDependency remains:
-
-| Package | Version | Status | Purpose |
-| :--- | :--- | :--- | :--- |
-| `esbuild` | `^0.25.0` | DevDependency | Bundling utility (used internally by Vite / `tsx`) |
-
-### 2.3 Proposed Future Technology Additions
-
-| Capability | Proposed Technology | Rationale |
+| Package | Version | Purpose |
 | :--- | :--- | :--- |
-| **Multi-Store Cloud Sync** | PostgreSQL (Cloud SQL) or Firestore | Required if expanding from single-store local SQLite to multi-branch synchronized retail stores |
-| **Automated Test Suite** | Vitest + Supertest + Playwright | Unit tests for billing/tax math, API integration tests, and end-to-end UI regression tests |
-| **Rate Limiting & HTTP Security Headers** | `express-rate-limit` & `helmet` | Additional external proxy hardening (app already includes custom sliding-window limiter & security headers) |
+| `typescript` | `^7.0.2` | Static type checking (`npm run lint` -> `tsc --noEmit`) |
+| `tsx` | `^4.21.0` | Direct TypeScript execution for `backend/server.ts` (`npm run dev`, `npm run start`) |
+| `esbuild` | `^0.25.0` | Fast internal bundling used by Vite and `tsx` |
+| `@types/node`, `@types/express`, `@types/react`, `@types/react-dom`, `@types/better-sqlite3` | Current | TypeScript definitions across all layers |
 
 ---
 
-## 3. Development Tools & Configuration Files
+## 3. Configuration Files & NPM Scripts
 
-- **TypeScript Configuration (`/tsconfig.json`):** Targets `ES2022` with `DOM` and `DOM.Iterable` libs, `moduleResolution: "bundler"`, `jsx: "react-jsx"`, `allowImportingTsExtensions: true`, `noEmit: true`, and `@/*` path alias.
-- **Vite Configuration (`/vite.config.ts`):** Configures React and Tailwind CSS plugins, sets `@` alias, respects `DISABLE_HMR` for non-flickering environments, and executes a custom `closeBundle` hook (`copy-unbundled-src-assets`) to copy `src/assets` into `dist/src/assets` during production builds.
-- **NPM Scripts (`/package.json`):**
-  - `npm run dev` — Starts Express + Vite middleware via `tsx server.ts` on port `3000`.
-  - `npm run start` — Starts the production Express server via `tsx server.ts`.
-  - `npm run build` — Compiles the frontend SPA into `dist/` via `vite build`.
-  - `npm run lint` — Runs static type checking (`tsc --noEmit`).
-  - `npm run clean` — Removes `dist` and `server.js`.
-- **HTML & Typography (`/index.html`):** Loads Google Fonts (`Plus Jakarta Sans`, `DM Sans`, `JetBrains Mono`) and configures OpenGraph and Twitter meta tags.
+- **`tsconfig.json`:** Covers `frontend`, `backend`, `database`, `shared`, and `vite.config.ts` (`ES2022`, `moduleResolution: "bundler"`, `jsx: "react-jsx"`, `noEmit: true`).
+- **`vite.config.ts`:** Sets `root: frontend/`, `envDir: __dirname`, `build.outDir: dist/`, copies `frontend/src/assets` into `dist/src/assets`, replaces `SITE_URL` in `dist/robots.txt` & `dist/sitemap.xml`, and honors `DISABLE_HMR`.
+- **NPM Scripts (`package.json`):**
+  - `npm run dev` — Starts `tsx backend/server.ts` (Express `/api/*` + Vite dev middleware on `PORT`, default `3000`).
+  - `npm run start` — Starts `tsx backend/server.ts`; when `NODE_ENV=production`, serves static `dist/` + `/api/*`.
+  - `npm run build` — Compiles the production frontend bundle into `dist/` via `vite build`.
+  - `npm run preview` — Serves `dist/` statically via Vite (frontend only).
+  - `npm run lint` — Runs `tsc --noEmit` across the whole codebase.
+  - `npm run clean` — Removes `dist/` and `server.js`.
 
 ---
 
@@ -68,85 +59,68 @@ Unused template dependencies (`@google/genai`, `motion`, `autoprefixer`) have be
 
 ```mermaid
 flowchart LR
-    subgraph Browser["Client Browser (React 19 SPA)"]
-        UI["Pages & Components\n(Login, Dashboard, 8 Modules)"]
-        State["In-Memory Auth State\n(Bearer Token + User + Settings)"]
-        Print["Print Engine\n(@media print 80mm/58mm & Code 128B SVG)"]
+    subgraph Browser["Client Browser (React 19 SPA - frontend/)"]
+        UI["Pages & Components\n(Billing 6 Tabs, Returns, Inventory, Reports, Settings)"]
+        State["In-Memory Session State\n(Bearer Token + Temp API Key)"]
+        Print["Print Engine & Queue\n(ESC/POS, TSPL/ZPL, WebUSB/Serial/BLE, @media print)"]
         UI <--> State
         UI --> Print
     end
 
-    subgraph Server["Node.js + Express Server (server.ts :3000)"]
+    subgraph Server["Node.js + Express Server (backend/server.ts :3000)"]
         ViteMW["Vite Middleware (Dev)\n/ Static dist/ (Prod)"]
-        AuthMW["Auth & RBAC Middleware\n(server/auth.ts)"]
-        API["REST API Endpoints\n(/api/*)"]
-        DBLayer["Transactional Data Layer\n(server/db.ts)"]
-        AuthMW --> API --> DBLayer
+        SecMW["Security, CORS & Rate Limits\n(securityMiddleware / rateLimitMiddleware)"]
+        AuthMW["Auth & RBAC Guards\n(authMiddleware.ts)"]
+        API["Modular Controllers & Cache\n(/api/*)"]
+        SecMW --> AuthMW --> API
     end
 
-    subgraph Storage["Local Persistence"]
-        SQLite[("SQLite DB\ndata/store.db\n(WAL Mode + FK ON)")]
+    subgraph Storage["Database Layer (database/)"]
+        DBLayer["Schema, Migrations & ACID Queries\n(database/index.ts)"]
+        SQLite[("SQLite DB\ndata/store.db\n(15 Tables · WAL Mode · FK ON)")]
+        DBLayer <--> SQLite
     end
 
-    UI -- "HTTPS / HTTP JSON\nAuthorization: Bearer" --> AuthMW
+    UI -- "HTTPS / HTTP JSON\nBearer + X-API-Key + X-Idempotency-Key" --> SecMW
     Browser -- "Initial Load / Assets" --> ViteMW
-    DBLayer -- "Synchronous ACID\nPrepared Statements" --> SQLite
+    API --> DBLayer
 ```
 
-### Architectural Characteristics
-1. **Single-Origin Full-Stack Deployment:** Both frontend assets and backend `/api/*` endpoints are served from port `3000`, eliminating cross-origin (CORS) complexity and preflight latency.
-2. **Synchronous Transactional Consistency:** `better-sqlite3` executes multi-step operations (such as POS checkout stock deduction + bill creation + audit logging) inside atomic `db.transaction(...)` blocks, preventing partial writes or race conditions.
-3. **Dual-Path Printing & Hardware Communication:** Supports direct ESC/POS (`58mm`/`80mm`, Code 128B barcodes, density, margins, auto-cut) and TSPL/ZPL/ESC-POS barcode label command generation (`shared/escpos.ts`), routed over OS spoolers (CUPS `lpstat`/`lp`, Windows `Get-Printer`/`Out-Printer`, Linux `/dev/usb/lp*`), raw LAN TCP (`9100`/`515`/`631`), browser WebUSB/WebSerial/Web Bluetooth, or CSS `@media print` System Print Dialog fallback—operating fully offline on local networks.
+### Key Architectural Characteristics
+1. **Single-Origin Full-Stack Runtime (with Optional Split Origin):** Serves both `frontend/` and `/api/*` on `PORT` (`3000`) by default, while supporting split frontend deployments (Netlify / Vercel / Cloudflare Pages) via `VITE_API_BASE_URL` + `ALLOWED_ORIGINS`.
+2. **Synchronous Transactional Consistency:** Multi-step mutations (POS checkout, Return/Refund processing, Invoice GRN creation, Bill deletion) execute inside atomic `db.transaction(...)` blocks with partial unique `idempotency_key` indexes.
+3. **Offline-First Hardware Printing (`backend/services/printerService.ts`, `shared/escpos.ts`):** Supports OS print spoolers (CUPS `lpstat`/`lp`, Windows `Get-Printer`/`Out-Printer`, `/dev/usb/lp*`), raw LAN TCP (`9100`/`515`/`631`), browser WebUSB/WebSerial/Web Bluetooth, and `@media print` thermal/barcode sheet printing.
 
 ---
 
-## 5. Environment Variables & Configurations
+## 5. Environment Variables Reference
 
-Defined in `/.env.example`:
+Read from root `/.env` (`/.env.example`):
 
-| Variable | Required | Scope | Description |
+| Variable | Layer | Default | Purpose |
 | :--- | :--- | :--- | :--- |
-| `ADMIN_PASSCODE` | Optional | Server-side (`process.env`) | Optional administrator passcode override for username `admin`. When unset/empty and no admin exists in SQLite, the app enables the one-time first-run setup UI. |
-| `SESSION_SECRET` | Optional (not in `.env.example`) | Server-side (`process.env`) | Optional HMAC-SHA256 signing key (>= 16 chars) for Bearer session tokens. Falls back to an in-memory `crypto.randomBytes(32)` key generated at server boot. |
-| `APP_URL` | Platform-injected | Server / Reference | Hosted application URL injected by the runtime platform. |
-| `GEMINI_API_KEY` | Optional | Server-side (`process.env`) | Reserved in `.env.example` for future Gemini AI integrations (`@google/genai`). |
-| `NODE_ENV` | Runtime | Server-side | When `'production'`, Express serves `dist/`; otherwise mounts Vite dev middleware. |
-| `DISABLE_HMR` | Runtime | Vite dev server | Disables Vite HMR and file watching when set to `'true'`. |
+| `NODE_ENV` | Backend | `development` | Set to `production` to serve built `dist/` files instead of Vite dev middleware |
+| `PORT` | Backend | `3000` | HTTP server port (`0.0.0.0:PORT`) |
+| `APP_URL` | Backend | `http://localhost:3000` | Public server/app URL included in CORS allowlist |
+| `SITE_URL` | Build (`vite.config.ts`) | *(blank)* | Public frontend URL synced into `dist/robots.txt` and `dist/sitemap.xml` |
+| `ALLOWED_ORIGINS` | Backend | *(blank)* | Comma-separated extra CORS origins (e.g., Netlify/Vercel/Cloudflare frontend URLs) |
+| `SESSION_SECRET` | Backend | *(random on boot)* | Persistent HMAC-SHA256 signing secret (`>= 16` chars, keep private) |
+| `ADMIN_PASSCODE` | Backend | *(blank)* | Optional break-glass passcode for `admin`; leave blank for first-run setup UI |
+| `TEMP_API_KEY_TTL_MINUTES` | Backend | `15` | Lifetime of auto-rotated temporary `tl_tmp_...` API keys (`1`–`120` min) |
+| `RATE_LIMIT_API_MAX` | Backend | `300` | Max `/api/*` requests per minute per IP |
+| `RATE_LIMIT_WRITE_MAX` | Backend | `120` | Max write (`POST`/`PUT`/`PATCH`/`DELETE`) requests per minute per IP |
+| `RATE_LIMIT_AUTH_MAX` | Backend | `25` | Max login/setup requests per 15 minutes per IP |
+| `DB_PATH` | Database | `./data/store.db` | SQLite file path |
+| `VITE_API_BASE_URL` | Frontend | *(blank)* | External backend base URL when frontend is hosted separately (no trailing `/`) |
+| `DISABLE_HMR` | Vite Dev | *(unset)* | Disables Vite HMR & file watching when `'true'` |
+| `GEMINI_API_KEY` | Backend | *(blank)* | Reserved for optional server-side Gemini API calls |
 
 ---
 
-## 6. Third-Party & External Service Dependencies
+## 6. Security Controls
 
-- **Currently Implemented External Dependencies:**
-  - **Google Fonts CDN (`fonts.googleapis.com` / `fonts.gstatic.com`):** Referenced in `index.html` to load `Plus Jakarta Sans`, `DM Sans`, and `JetBrains Mono` (falls back gracefully to system sans/monospace fonts if offline).
-  - **Local Assets:** Login background image (`/src/assets/images/clothing_store_interior_1797150095212.jpg`) is stored locally in `src/assets/images/` with a CSS gradient fallback if image loading fails.
-- **No External Payment Gateway or Cloud DB Dependencies:** Cash, UPI, and Card payment modes are recorded as tender types in the POS ledger without third-party payment processor API calls.
-
----
-
-## 7. Security Requirements & Controls
-
-1. **Password Storage:** All user and sales representative passwords are salted with 16 random bytes and hashed using `crypto.scryptSync(..., 64)` (`server/auth.ts`). Verification uses `crypto.timingSafeEqual` to prevent timing attacks.
-2. **Session Management:** Authentication issues HMAC-SHA256 signed Bearer tokens valid for **12 hours**. Tokens are stored strictly in React component state memory (`src/App.tsx`) and never written to `localStorage` or `sessionStorage`.
-3. **Authorization & RBAC:** Every protected `/api/*` endpoint enforces `requireAuth` (verifying token signature, expiration, and active user status) and module-level `requirePermission(...)` checks.
-4. **POS Transaction Authorization:** Completing a bill requires validating an active authorized user/sales representative's password server-side inside the billing transaction (`verifySalesRepresentative` in `server/db.ts`).
-5. **SQL Injection Prevention:** All SQL statements use parameterized `?` placeholders via `better-sqlite3` prepared statements.
-6. **XSS Protection:** React JSX text bindings escape all dynamic values; `dangerouslySetInnerHTML` is never used.
-7. **Proposed Security Enhancements:** Add server-side login rate limiting, configurable password complexity policies, explicit session revocation list (token blocklist on logout), and HTTPS enforcement when self-hosted outside a managed TLS proxy.
-
----
-
-## 8. Hosting, Deployment, Performance & Compatibility
-
-### 8.1 Hosting & Infrastructure
-- **Runtime Port:** Binds to `0.0.0.0:3000`.
-- **Storage Volume:** Requires persistent filesystem write access to `./data/store.db` (and SQLite WAL sidecar files `-wal`, `-shm`). Ephemeral container filesystems require mounting a persistent volume at `/app/data` (or migrating to an external database for multi-instance scaling).
-
-### 8.2 Performance & Scalability
-- **Implemented:** SQLite WAL (`journal_mode = WAL`) allows concurrent reads alongside writes; client-side instant filtering for inventory suggestions and sales history; compact tabular rendering.
-- **Scalability Limits (Current):** Single-process synchronous SQLite handles single-store concurrency efficiently (hundreds of bills/day, tens of thousands of SKUs). Multi-branch concurrency or horizontal auto-scaling would require migrating `server/db.ts` to PostgreSQL/Cloud SQL.
-
-### 8.3 Browser, Device & Hardware Compatibility
-- **Browsers:** Modern evergreen Chromium (Chrome, Edge), Firefox, and Safari supporting ES2022, CSS Grid/Flexbox, and Tailwind v4 (`@layer`, CSS custom properties).
-- **Devices:** Optimized for `1440px` desktop POS monitors and laptops, with responsive tablet (`768px+`) and mobile (`<640px`) layouts and horizontal-scroll tables.
-- **Hardware:** Compatible with USB/Bluetooth HID keyboard-wedge barcode scanners (via auto-focused search input + `Enter` key capture), `80mm`/`58mm` ESC/POS thermal receipt printers, and TSPL/ZPL/ESC-POS barcode label printers connected via USB, LAN TCP (`9100`), Bluetooth BLE, OS Print Spoolers, or System Print Dialog.
+1. **Salted Password Hashing:** `crypto.scryptSync` (`16-byte` salt + `64-byte` hash) with `crypto.timingSafeEqual` comparison (`backend/services/authService.ts`).
+2. **In-Memory Session Tokens & Rotating Temporary API Keys:** Bearer tokens (`12h` TTL) and temporary `tl_tmp_...` keys (stored only as SHA-256 hashes in `temp_api_keys`) live strictly in React memory (`frontend/src/App.tsx`, `frontend/src/lib/api.ts`), never in `localStorage`/`sessionStorage`.
+3. **RBAC + Per-Transaction Authorization:** Protected endpoints validate `requireAuth` + `requirePermission`/`requireAnyPermission`, while POS checkout, returns, and supplier invoices additionally verify an active sales representative's password inside the transaction.
+4. **SQL Injection & XSS Protection:** Parameterized `?` SQLite prepared statements throughout `database/queries/*`; React JSX escaping and explicit `escapeHtml()` sanitization in printable HTML report templates.
+5. **Security Headers, Rate Limiting & Strict CORS:** Enforced in `securityMiddleware.ts` and `rateLimitMiddleware.ts` with `X-RateLimit-*` headers and explicit origin validation (no wildcard `*`).

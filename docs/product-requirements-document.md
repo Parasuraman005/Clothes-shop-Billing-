@@ -1,33 +1,33 @@
 # Product Requirements Document (`product-requirements-document.md`)
 
 **Product Name:** ThreadLine Retail POS  
-**Version:** 1.0.0  
+**Version:** `1.2.0`  
 **Target Domain:** Clothing & Apparel Retail Management  
-**Author Credit:** Developed and Designed by Parasuraman  
+**Author Credit:** Developed and Designed by Parasuraman
 
 ---
 
 ## 1. Product Overview & Problem Statement
 
 ### 1.1 Product Overview
-ThreadLine Retail POS is a responsive web application purpose-built for clothing and apparel stores to manage checkout billing, garment inventory, supplier purchase invoices, daily sales registers, staff & sales representative accountability, retail analytics, barcode tag generation, and store configuration from one unified interface.
+ThreadLine Retail POS is a full-stack web application purpose-built for clothing and apparel stores to manage multi-tab POS billing, product returns & cash refunds, garment inventory, supplier purchase invoices (with GRN tracking), daily sales & return registers, staff & sales representative accountability, financial & daily cash reconciliation reports, Code 128B barcode label printing, and dynamic store/printer configuration from one unified interface.
 
 ### 1.2 Problem Statement
-Independent and growing clothing retailers often rely on disconnected spreadsheets, manual paper bills, or generic POS tools that lack clothing-specific attributes (size, colour, category), sales representative password verification at checkout, atomic stock synchronization on bill deletion, and built-in barcode hang-tag printing. This causes inventory shrinkage, duplicate or inconsistent bills, untracked vendor payables, and slow customer checkout.
+Independent and growing clothing retailers often rely on disconnected spreadsheets, manual paper bills, or generic POS tools that lack apparel-specific attributes (size, colour, brand, category, GST inclusivity), sales representative password verification at checkout, atomic stock synchronization on sales/returns/deletions, and integrated thermal receipt & barcode sticker printing. This causes inventory shrinkage, duplicate bills, untracked vendor payables, and inconsistent daily cash closing.
 
 ### 1.3 Product Vision & Mission
-- **Vision:** Deliver a fast, self-contained retail operations suite that any clothing store can deploy and operate reliably from a browser with thermal receipt and barcode printer support.
-- **Mission:** Synchronize every garment sale, vendor purchase, stock adjustment, and staff action inside a single reliable, intuitive workspace.
+- **Vision:** Deliver a fast, self-contained, offline-capable retail operations suite that any clothing store can deploy and run reliably with thermal receipt and barcode printer support.
+- **Mission:** Synchronize every garment sale, product return, cash refund, vendor purchase, stock adjustment, daily cash reconciliation, and staff action inside a single reliable workspace.
 
 ---
 
 ## 2. Business Objectives & Product Goals
 
-1. **Accelerate Counter Checkout:** Enable cashiers to look up garments by barcode scan, name, or rate and finalize bills with thermal printing in minimal clicks.
-2. **Eliminate Stock Discrepancies:** Enforce atomic inventory deductions on billing and automatic stock restoration when a bill is voided/deleted.
-3. **Enforce Staff Accountability:** Require per-transaction password verification by an active sales representative so every bill is accurately attributed.
-4. **Centralize Supplier Payables:** Track purchase invoices, inward stock receipts, and partial/full vendor payments alongside retail sales.
-5. **Simplify Hardware Workflows:** Provide browser-native `80mm`/`58mm` thermal receipts and scannable Code 128B barcode sheets without external paid software.
+1. **Accelerate Counter Checkout:** Support up to **6 independent billing tabs**, barcode scanning, smart customer lookup, CGST/SGST tax breakdown, and instant thermal printing with keyboard shortcuts.
+2. **Eliminate Stock Discrepancies:** Enforce atomic inventory deductions on billing, automatic stock additions on approved returns/inward invoices, and stock restoration when a bill is voided/deleted.
+3. **Support Complete Return & Refund Workflows:** Process both **Scenario A** (return adjusted against the original bill's net sales) and **Scenario B** (separate Return Bill leaving the original bill unchanged), plus direct **Cash Refunds** with zero stock impact.
+4. **Enforce Staff Accountability:** Require per-transaction password verification by an active sales representative on bills, returns, and inward supplier invoices, backed by immutable `audit_logs`.
+5. **Unify Financial & Operational Visibility:** Interconnect Billing, Sales History, Inventory, Supplier Invoices, Barcode Studio, and 5 specialized Reports views backed by persistent SQLite records.
 
 ---
 
@@ -37,98 +37,67 @@ Independent and growing clothing retailers often rely on disconnected spreadshee
 
 | Persona | Primary Responsibilities | Key Modules Used |
 | :--- | :--- | :--- |
-| **Store Owner / Administrator** | Configures store identity, manages staff accounts & permissions, reviews financial reports, oversees supplier payables | All 8 modules (`Users & Reps`, `Settings`, `Reports`, `Invoices`, `Sales History`, `Inventory`, `Billing`, `Barcodes`) |
-| **Store Manager** | Manages garment stock, logs supplier invoices, reconciles daily cash/UPI/card totals, handles bill corrections | `Billing`, `Inventory`, `Invoice Entry`, `Sales History`, `Reports`, `Barcodes` |
-| **Sales Representative / Cashier** | Assists customers on the floor, scans garments at POS, authorizes checkout with personal password, prints tags | `Billing`, `Inventory` (stock lookup), `Sales History`, `Barcodes` |
+| **Store Owner / Administrator** | Configures store identity & printers, manages staff accounts & granular permissions, oversees financial/monthly reports, manages supplier payables | All 8 operational modules + Dashboard (`Billing`, `Inventory`, `Invoices`, `Sales History`, `Users & Reps`, `Reports`, `Barcodes`, `Settings`) |
+| **Store Manager** | Manages garment stock, logs supplier GRN invoices, authorizes returns/refunds, reconciles daily cash & expenses, reviews reports | `Billing`, `Inventory`, `Invoice Entry`, `Sales History`, `Reports`, `Barcodes` |
+| **Sales Representative / Cashier** | Assists customers on the floor, scans garments across parallel POS tabs, authorizes checkout with personal password, reprints tags | `Billing`, `Inventory` (stock lookup), `Sales History`, `Barcodes` |
 
-### 3.2 Roles & Default Module Permissions (`server/auth.ts`)
+### 3.2 Roles & Default Module Permissions (`shared/permissions.ts`)
 
-| Module | Administrator (`admin`) | Store Manager (`manager`) | Sales Representative (`sales_rep`) |
+| Module / Action | Administrator (`admin`) | Store Manager (`manager`) | Sales Representative (`sales_rep`) |
 | :--- | :---: | :---: | :---: |
-| Billing (POS) | Yes | Yes | Yes |
-| Inventory | Yes | Yes | Yes |
-| Invoice Entry | Yes | Yes | Configurable (Default: No) |
-| Sales History | Yes | Yes | Yes |
-| Users & Sales Representatives | Yes | Configurable (Default: No) | Configurable (Default: No) |
-| Reports | Yes | Yes | Configurable (Default: No) |
-| Barcodes | Yes | Yes | Yes |
-| Settings | Yes | Configurable (Default: No) | Configurable (Default: No) |
-
-*(Administrators can customize individual module checkboxes per user inside **Users & Sales Representatives**.)*
+| Dashboard | Yes | Yes | Yes |
+| Billing (`billing`, `createBills`) | Yes | Yes | Yes |
+| Apply Discounts (`applyDiscounts`) | Yes | Yes | Configurable (Default: No) |
+| Process Returns (`processReturns`) | Yes | Yes | Configurable (Default: No) |
+| Inventory (`inventory`) + `addProducts`/`editProducts` | Yes | Yes | View Only (`add`/`edit`: No) |
+| Delete Products (`deleteProducts`) | Yes | Configurable (Default: No) | Configurable (Default: No) |
+| Invoice Entry (`invoices`) + `addInvoices`/`editInvoices` | Yes | Yes | Configurable (Default: No) |
+| Delete Invoices (`deleteInvoices`) | Yes | Configurable (Default: No) | Configurable (Default: No) |
+| Sales History (`sales`) | Yes | Yes | Yes |
+| Edit Bills (`editBills`) | Yes | Yes | Configurable (Default: No) |
+| Delete Bills (`deleteBills`) | Yes | Configurable (Default: No) | Configurable (Default: No) |
+| Users & Sales Reps (`users` + CRUD actions) | Yes | Configurable (Default: No) | Configurable (Default: No) |
+| Reports (`reports`, `exportReports`) | Yes | Yes | Configurable (Default: No) |
+| Barcodes (`barcodes`, `printBarcodes`) | Yes | Yes | Yes |
+| Settings (`settings`, `modifySettings`) | Yes | Configurable (Default: No) | Configurable (Default: No) |
 
 ---
 
-## 4. Functional Requirements & Prioritization
+## 4. Core Feature Specifications & Acceptance Criteria
 
-### 4.1 Feature Prioritization (MoSCoW)
-
-| Priority | Features | Status in v1.0.0 |
-| :--- | :--- | :--- |
-| **Must Have** | Secure login & first-run admin setup; 8-card Dashboard; Global dynamic header/footer; POS Billing with search, cart, customer info, payment mode (`Cash`/`UPI`/`Card`), sales rep password verification, and thermal print; Inventory CRUD; Supplier Invoice Entry (`View`/`Pay`/`Delete`); Sales History (`DD/MM/YYYY`, 3 summary cards, `View`/`Print`/`Delete` with stock restore); Users & Sales Reps management | **Implemented** |
-| **Should Have** | Date-range Reports with payment split, rep leaderboard, stock valuation, and CSV export; Code 128B Barcode label sheet generator; Store Settings (tax rate, printer width, currency, receipt footer) | **Implemented** |
-| **Could Have** | Multi-branch cloud sync; automated GST HSN tax breakup; customer loyalty points & garment return/exchange credit notes; automated database backup scheduler | **Future Enhancement** |
-
-### 4.2 Core Feature Descriptions & Acceptance Criteria
-
-1. **Login & Authentication (`LoginPage.tsx`)**
-   - *Criteria:* Displays store backdrop image, app info panel (`ThreadLine Retail`, logo, description, `Version 1.0.0`), login form with eye-icon password visibility toggle, and footer credit (`Developed and Designed by Parasuraman`). Blocks deactivated users and invalid credentials.
-2. **Main Dashboard (`DashboardPage.tsx`)**
-   - *Criteria:* Renders 8 navigation cards arranged 4 per row on desktop with icon, title, live context metric, hover state, and permission enforcement.
-3. **Global Layout (`AppShell.tsx`)**
-   - *Criteria:* Dynamically displays Shop Name and Shop Address from Settings; provides compact navigation bar highlighting the active page; renders live-updating time/date/day, logged-in username, Logout button, and developer credit in the footer.
-4. **POS Billing (`BillingPage.tsx`)**
-   - *Criteria:* Searches by barcode, product name, or rate with live suggestions; displays 6-column billing table plus item count and total quantity; captures Customer Name, Phone, Address; opens centered Payment Modal (`Total Bill Amount`, `Cash`/`UPI`/`Card`, `Sales Rep Password`, `Confirm / Print`); verifies rep password server-side; atomically saves bill, decrements inventory, and opens thermal receipt print preview.
-5. **Inventory Management (`InventoryPage.tsx`)**
-   - *Criteria:* Displays `"Inventory Section"` header, `"Add Product"` button, search bar, category filters, 11-column garment table (`S.No`, `Barcode`, `Product Name`, `Category`, `Size`, `Colour`, `Purchase Price`, `Selling Price`, `Available Qty`, `Stock Status`, `Actions`), and `View`/`Edit`/`Delete` actions with confirmation dialog.
-6. **Supplier Invoice Entry (`InvoicesPage.tsx`)**
-   - *Criteria:* Displays `"Invoice Details"` header, `"Add New Invoice"` button, 7-column table, `View` modal, `Delete` confirmation, and `Pay` button visible **only** for `pending` or `partial` invoices; updates payment status automatically upon payment.
-7. **Sales History (`SalesHistoryPage.tsx`)**
-   - *Criteria:* Defaults to current date in `DD/MM/YYYY` format; supports search by customer name, bill number, or phone; displays 3 summary cards (`Total Sales`, `Number of Bills`, `Payment Summary` showing Cash/UPI/Card) that update dynamically; supports `View`, `Print`, and `Delete` (which restores inventory quantities and writes an audit record).
-8. **Users, Reports, Barcodes & Settings**
-   - *Criteria:* Dedicated functional pages accessible from Dashboard and top nav bar, with full CRUD/export/printing capabilities.
+1. **Login & First-Run Admin Setup (`frontend/src/pages/LoginPage.tsx`):**
+   - Split-screen login with dynamic shop logo/branding from store settings, password visibility toggle, and one-time first-run admin bootstrap (`POST /api/auth/setup-admin`) with optional 12-item starter garment catalog.
+2. **Main Dashboard (`frontend/src/pages/DashboardPage.tsx`):**
+   - Live KPIs (today's net sales, bills, total SKUs, low-stock count, pending invoices, active staff) and permission-gated navigation cards linking directly into filtered modules (e.g., low-stock inventory, today's sales, date-range reports).
+3. **POS Billing (`frontend/src/pages/BillingPage.tsx`) & Returns (`frontend/src/components/ReturnSaleModal.tsx`):**
+   - **6 Independent Billing Tabs (`1`–`6`)** fitted in a single row preserving separate carts, customer fields, discounts, payment modes, and totals.
+   - **Smart Customer Search:** Triggers up to 3 suggestions after 3+ characters or 4+ digits (by Name, Phone, or `CUST-###`), auto-populating Phone & Address or allowing new walk-in entry.
+   - **Billing Summary & Payment:** Live Total Bill Value, ₹/% Discount toggle, separate CGST & SGST breakdown, Net Bill Value, prominent Total Amount, and `Cash` / `UPI` / `Card` payment selection with amount received & change calculation.
+   - **Process & Auth Modal:** Sales Rep ID + password verification with `ENTER` confirmation, idempotency protection against double submission, atomic stock deduction, and automatic thermal receipt dispatch.
+   - **Return Sale / Cash Refund:** Search previously sold items by barcode/product ID/name, validate against remaining eligible quantity, compute refund from original billed rate, support Scenario A (adjusted on original bill), Scenario B (separate Return Bill), or standalone Cash Refund, restore stock automatically (for product returns), and print Return Bills.
+4. **Inventory Management (`frontend/src/pages/InventoryPage.tsx`):**
+   - `PRD-###` & Code 128B barcodes, size, colour, brand, purchase/selling/offer rates, GST slabs (`Exempted`, `0%`, `5%`, `12%`, `18%`, Inclusive/Exclusive), low-stock filtering synced from Dashboard/Reports, direct label printing, and one-click **Open in Barcode Studio** pre-queuing.
+5. **Supplier Invoice Entry (`frontend/src/pages/InvoicesPage.tsx`):**
+   - Automatic `GRN-YYYYMMDD-NNNN` tracking, GST line verification against entered invoice total, optional inventory inward stock & cost updates, `Pay` settlement modal (visible only for `pending` / `partial` invoices), `View`, `Edit`, and `Delete`.
+6. **Sales History (`frontend/src/pages/SalesHistoryPage.tsx`):**
+   - Unified ledger displaying Regular Sales, Product Returns, and Cash Refunds with `DD/MM/YYYY` + calendar picker, `All Dates` toggle, dynamic net summary cards, interactive links between Original Bills ↔ Linked Return Bills, `View Date in Reports`, thermal reprinting, bill editing, and stock-restoring deletion.
+7. **Reports & Analytics (`frontend/src/pages/ReportsPage.tsx`):**
+   - **Overview:** Gross sales, Product returns, Cash refunds, Net revenue, plus interconnected live store valuation, low/out-of-stock alerts, pending supplier payables, and average bill metrics.
+   - **Accounts Report:** Persistent per-date Opening Balance, Expenses, and Cash Denomination Calculator saved in SQLite (`daily_accounts`), PDF export, and WhatsApp summary share.
+   - **Daily Report Files:** Descending chronological daily files with `View`, instant date-scoped `PDF`, clickable daily sales jump to Sales History, and `Edit` (restricted to current and previous date).
+   - **Sales Report:** Month-scoped exact daily Cash/UPI/Card/Expenses/Net breakdown with sticky cumulative footer and Monthly Sales PDF.
+   - **Sales Representative-Wise Report:** Date-range rep performance, configurable incentive `%`, and Incentive PDF.
+   - **Monthly Report:** Consolidated month-scoped total sales, bill count, paid invoices, expenses, incentives, active reps, and highest/lowest sales days (with exact bill counts) + Monthly Business PDF.
+8. **Users, Barcodes & Settings:**
+   - Granular RBAC user management + standalone Sales Rep CRUD (`UsersPage.tsx`), Code 128B sticker queue (`BarcodesPage.tsx`), and store branding, live USB/LAN/OS spooler printer discovery/testing, print queue monitor, receipt designer, themes/fonts, and customizable keyboard shortcuts (`SettingsPage.tsx`).
 
 ---
 
 ## 5. Business Rules
 
-1. **No Negative Inventory:** POS checkout cannot sell quantities exceeding `availableQty` for any SKU.
-2. **Authorized Billing Only:** Only active (`is_active = 1`) staff accounts with valid passwords can authorize a POS bill.
-3. **Immutable Audit Trail:** Every bill creation, bill deletion (with full snapshot), invoice payment, product mutation, user update, and settings change writes a timestamped entry to `audit_logs`.
-4. **Last-Admin Protection:** The system blocks deleting, deactivating, or demoting the final active administrator account.
-5. **Conditional Invoice Payment:** The `Pay` action is strictly hidden once an invoice reaches `paid` status.
-6. **Authoritative Server Pricing:** Bill totals, discounts, and taxes are recalculated server-side from database prices to prevent client tampering.
-
----
-
-## 6. Non-Functional Requirements & Suggested KPIs
-
-### 6.1 Non-Functional Requirements
-- **Usability:** New cashiers should complete standard 3-item checkouts without training friction via auto-focused barcode search and keyboard `Enter` add-to-bill.
-- **Data Integrity:** Zero orphaned line items (`ON DELETE CASCADE`) and zero stock drift across bill creation/deletion.
-- **Responsiveness:** Fully usable on desktop POS terminals (`1440px`), tablets (`768px+`), and mobile browsers (`375px+`).
-
-### 6.2 Suggested Operational KPIs & Targets *(Proposed Benchmarks — Not Contractual Commitments)*
-
-| Metric | Suggested Target | Measurement Method |
-| :--- | :--- | :--- |
-| **Average Checkout Time** | `< 20 seconds` for 1–3 items | Time from first barcode scan to receipt print modal |
-| **API Response Latency (Local LAN/Host)** | `< 100 ms` (p95) | Express `/api/*` request duration |
-| **Inventory Accuracy Variance** | `< 1%` monthly variance | Physical stock count vs `products.available_qty` |
-| **Zero Unattributed Bills** | `100%` of bills linked to active sales rep | `bills.sales_rep_id` populated on all rows |
-
----
-
-## 7. Scope, Limitations & Assumptions
-
-### 7.1 In-Scope (Delivered in v1.0.0)
-- Single-store POS billing, inventory management, supplier invoices, daily sales history, staff & sales rep RBAC, reporting with CSV export, Code 128B barcode printing, and store settings.
-
-### 7.2 Out-of-Scope / Current Limitations
-- Live online payment gateway processing (Razorpay/Stripe/UPI QR dynamic polling) — UPI/Card/Cash are recorded as tender modes after terminal confirmation.
-- Multi-branch real-time stock transfers across separate physical locations.
-- Automated email/SMS receipt delivery to customers.
-- Self-service "Forgot Password" email links (handled by store admin via **Users & Reps**).
-
-### 7.3 Assumptions
-- Store operates with a single SQLite database on a persistent host volume (`data/store.db`).
-- Connected thermal receipt printers and barcode label printers are accessible via the browser's OS print dialog.
+1. **No Negative Inventory:** POS checkout cannot sell quantities exceeding `availableQty`.
+2. **Return Quantity Guard:** Return quantities cannot exceed `quantity - returnedQty` across prior returns on the original bill item.
+3. **Authorized Operations Only:** Only active (`is_active = 1`) staff accounts with valid passwords can authorize bills, returns, or GRN invoices.
+4. **Immutable Audit Trail:** Bills, returns, bill edits/deletions, invoice payments, product/user/settings changes, logouts, and printer jobs write entries to `audit_logs`.
+5. **Last-Admin Protection:** The system blocks deleting, deactivating, or demoting the final active administrator account.
+6. **Authoritative Server Calculations:** Bill totals, discounts, GST, return amounts, and daily closing balances are validated/computed server-side.

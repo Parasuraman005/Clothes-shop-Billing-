@@ -145,7 +145,7 @@ export function ReportsPage({
         apiService.reports.get(token, dateFrom, dateTo),
         apiService.invoices.list(token).catch(() => ({ invoices: [] })),
         apiService.salesReps.listManaged(token).catch(() => ({ salesReps: [] })),
-        apiService.reports.listDailyAccounts(token).catch(() => ({ records: [] })),
+        apiService.reports.listDailyAccounts(token).catch(() => ({ accounts: [] })),
       ]);
       setReport(res.report);
       setInvoices(invRes.invoices || []);
@@ -173,7 +173,7 @@ export function ReportsPage({
       } catch {
         // ignore localStorage read issues
       }
-      for (const rec of accountsRes.records || []) {
+      for (const rec of accountsRes.accounts || []) {
         nextAccounts[rec.date] = {
           ...rec,
           denoms: { ...emptyDenoms(), ...(rec.denoms || {}) },
@@ -262,9 +262,9 @@ export function ReportsPage({
     });
     setDailyAccounts((prev) => ({
       ...prev,
-      [res.record.date]: {
-        ...res.record,
-        denoms: { ...emptyDenoms(), ...(res.record.denoms || {}) },
+      [res.account.date]: {
+        ...res.account,
+        denoms: { ...emptyDenoms(), ...(res.account.denoms || {}) },
       },
     }));
   }
