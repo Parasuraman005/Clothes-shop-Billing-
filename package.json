@@ -9,7 +9,10 @@
     "build": "vite build",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "cf:export-d1": "tsx database/scripts/export-to-d1.ts",
+    "cf:typecheck": "tsc -p backend/tsconfig.worker.json --noEmit",
+    "test:worker": "tsx --test tests/worker.test.ts"
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.3",

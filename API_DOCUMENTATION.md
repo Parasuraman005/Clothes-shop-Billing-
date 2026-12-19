@@ -1,8 +1,9 @@
 # API Documentation (`API_DOCUMENTATION.md`)
 
-**Base URL (Local Full-Stack):** `http://localhost:3000/api`  
-**Base URL (Separate Frontend Host):** `${VITE_API_BASE_URL}/api`  
-**Backend Router Entry:** [`backend/routes/index.ts`](./backend/routes/index.ts)
+**Base URL (Local Full-Stack / Express):** `http://localhost:3000/api`  
+**Base URL (Cloudflare Workers / Separate Frontend Host):** `${VITE_API_BASE_URL}/api`  
+**Express Router Entry:** [`backend/routes/index.ts`](./backend/routes/index.ts)  
+**Cloudflare Worker Entry:** [`backend/worker.ts`](./backend/worker.ts) → [`backend/src/routes/registerRoutes.ts`](./backend/src/routes/registerRoutes.ts)
 
 ---
 
@@ -11,7 +12,7 @@
 ### Required Headers
 All endpoints **except** `/api/health`, `/api/auth/status`, `/api/auth/setup-admin`, and `/api/auth/login` require authentication via **either or both**:
 - `Authorization: Bearer <token>` — HMAC-SHA256 signed token issued at login/setup (`12h` expiry).
-- `X-API-Key: <tempApiKey>` (or `Authorization: ApiKey <tempApiKey>`) — Short-lived `tl_tmp_...` key issued at login, rotated automatically by `frontend/src/lib/api.ts` 90 seconds before expiry via `POST /api/auth/temp-key`, and revoked on logout.
+- `X-API-Key: <tempApiKey>` (or `Authorization: ApiKey <tempApiKey>`) — Short-lived `tl_tmp_...` key issued at login, rotated automatically by `frontend/src/services/httpClient.ts` (re-exported via `frontend/src/lib/api.ts`) 90 seconds before expiry via `POST /api/auth/temp-key`, and revoked on logout.
 
 If both headers are sent, the backend validates that both belong to the same active user.
 
@@ -19,12 +20,20 @@ If both headers are sent, the backend validates that both belong to the same act
 - `Content-Type: application/json` (required for JSON request bodies; max body limit `2mb`).
 - `X-Idempotency-Key: <uuid>` — Prevents duplicate submissions on `POST /api/bills`, `POST /api/returns`, `POST /api/invoices`, and `POST /api/printers/print`.
 
-### Rate Limits & CORS
-- **Auth (`POST /api/auth/login`, `POST /api/auth/setup-admin`):** 25 requests / 15 min per IP (`RATE_LIMIT_AUTH_MAX`).
-- **Write mutations (`POST`, `PUT`, `PATCH`, `DELETE`):** 120 requests / min per IP (`RATE_LIMIT_WRITE_MAX`).
-- **General API (`GET /api/*`):** 300 requests / min per IP (`RATE_LIMIT_API_MAX`).
-- Responses include `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset`, and `Retry-After` on HTTP `429`.
-- Cross-origin requests require the origin to match `APP_URL`, `http://localhost:PORT`, `http://127.0.0.1:PORT`, or an entry in `ALLOWED_ORIGINS`. Unauthorized origins receive `403`.
+### Rate Limits, Client Timeouts & CORS
+- **Express Backend (`backend/middleware/rateLimitMiddleware.ts`):**
+  - Auth (`POST /api/auth/login`, `POST /api/auth/setup-admin`): `25 req / 15 min` per IP (`RATE_LIMIT_AUTH_MAX`).
+  - Write mutations (`POST`, `PUT`, `PATCH`, `DELETE`): `120 req / 1 min` per IP (`RATE_LIMIT_WRITE_MAX`).
+  - General API (`GET /api/*`): `300 req / 1 min` per IP (`RATE_LIMIT_API_MAX`).
+- **Cloudflare Worker Backend (`backend/src/middleware/rateLimit.ts`):** 5-tier distributed rate limiting (optional native `RL_*` bindings + `RATE_LIMIT_KV` sliding windows + temporary blocks + D1 `rate_limit_violations` auditing):
+  - `auth`: `10 req / 15 min` per IP (2 violations → `30 min` block).
+  - `billing`: `60 req / 1 min` per IP + User ID (3 violations → `5 min` block).
+  - `inventory`: `90 req / 1 min` per IP + User ID (3 violations → `5 min` block).
+  - `reports`: `30 req / 1 min` per IP + User ID (2 violations → `3 min` block).
+  - `read`: `180 req / 1 min` per IP + User ID (4 violations → `2 min` block).
+  - Production uses Cloudflare's immutable `CF-Connecting-IP` header and ignores spoofable `X-Forwarded-For` headers.
+- Responses include `X-Request-Id`, `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset`, and `Retry-After` on HTTP `429`. The frontend client (`frontend/src/services/httpClient.ts`) enforces a `20s` `AbortController` timeout and surfaces `Retry-After` seconds on `ApiError.retryAfterSeconds`.
+- Cross-origin requests require the origin to match `APP_URL`, dev localhost/127.0.0.1 ports (when not in production), or an entry in `ALLOWED_ORIGINS`. Unauthorized origins receive `403`. No wildcard `*` origins are permitted.
 
 ### Error Format
 All errors return JSON:
@@ -41,7 +50,7 @@ All errors return JSON:
 ### Health
 | Method | Endpoint | Auth / Permission | Description |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/api/health` | Public | Runs `SELECT 1` on SQLite and returns `{ ok: true, status: "healthy", timestamp }`, or `503` if degraded. |
+| `GET` | `/api/health` | Public | Runs `SELECT 1` on SQLite / D1 and returns `{ ok: true, status: "healthy", runtime?: "cloudflare-workers", timestamp }`, or `503` if degraded. |
 
 ### Authentication (`/api/auth`)
 | Method | Endpoint | Auth / Permission | Description |
@@ -128,9 +137,9 @@ All errors return JSON:
 | `GET` | `/api/reports/daily-accounts` | `reports` | Lists persisted `daily_accounts` records (`?dateFrom=&dateTo=`). Returns `{ accounts }`. |
 | `PUT` | `/api/reports/daily-accounts/:date` | `reports` | Saves `{ openingBalance, expenses, denoms }` for `YYYY-MM-DD`. Returns `{ account }`. |
 | `GET` | `/api/audit-logs` | `users` \| `settings` \| `reports` | Lists recent audit trail events (`?entityType=&limit=`). |
-| `GET` | `/api/printers/discover` | `settings` \| `billing` \| `barcodes` \| `inventory` \| `sales` | Discovers OS spooler, USB, and saved LAN thermal/label printers. |
-| `POST` | `/api/printers/test` | `settings` \| `billing` \| `barcodes` | Probes TCP `9100` or OS spooler printer connectivity. |
-| `POST` | `/api/printers/print` | Role-scoped (`billing`/`sales`/`barcodes`/`inventory`/`settings`) | Dispatches raw Base64 ESC/POS, TSPL, or ZPL payload to configured printer. Honors `X-Idempotency-Key`. |
+| `GET` | `/api/printers/discover` | `settings` \| `billing` \| `barcodes` \| `inventory` \| `sales` | Express: discovers OS spooler, USB, and saved LAN printers. **Cloudflare Worker:** returns `501` `{ bridgeRequired: true }` (use browser print or local print bridge). |
+| `POST` | `/api/printers/test` | `settings` \| `billing` \| `barcodes` | Express: probes TCP `9100` or OS spooler printer connectivity. **Cloudflare Worker:** returns `501` `{ bridgeRequired: true }`. |
+| `POST` | `/api/printers/print` | Role-scoped (`billing`/`sales`/`barcodes`/`inventory`/`settings`) | Express: dispatches raw Base64 ESC/POS, TSPL, or ZPL payload to configured printer. Honors `X-Idempotency-Key`. **Cloudflare Worker:** returns `501` `{ bridgeRequired: true }`. |
 
 ---
 

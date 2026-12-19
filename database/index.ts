@@ -9,6 +9,7 @@ runMigrations(db);
 seedDefaultSettings(db);
 
 export { checkDatabaseHealth, closeDatabase, db, DB_PATH };
+export * from './models/index.ts';
 export * from './queries/auditQueries.ts';
 export * from './queries/settingsQueries.ts';
 export * from './queries/userQueries.ts';

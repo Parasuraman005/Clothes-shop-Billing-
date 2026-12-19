@@ -38,7 +38,8 @@ cp .env.example .env
 
 | Variable | Default | Where to Get / How to Set | File(s) That Read It |
 | :--- | :--- | :--- | :--- |
-| `VITE_API_BASE_URL` | *(blank)* | **Leave blank** when serving the frontend and backend from the same server (`http://localhost:3000` or AI Studio). Only set this if you host the frontend and backend on **different domains** (e.g., `https://api.yourshop.com` — copy your backend host URL without a trailing `/`). | `frontend/src/lib/api.ts` |
+| `VITE_API_BASE_URL` | *(blank)* | **Leave blank** when serving from the same origin or Vite dev proxy. Set this if you host the frontend and backend on **different domains** (e.g., `https://api.yourshop.com` — no trailing `/`). | `frontend/src/services/httpClient.ts` |
+| `VITE_API_PROXY_TARGET` | `http://localhost:3000` | Backend target URL used by `frontend/vite.config.ts` when running the standalone frontend dev server (`cd frontend && npm run dev` on port `5173`). | `frontend/vite.config.ts` |
 
 > **Important:** After changing `VITE_API_BASE_URL`, rebuild the frontend (`npm run build`) or restart `npm run dev` so Vite injects the new value.
 
@@ -146,3 +147,20 @@ VITE_API_BASE_URL=
    {"ok":true,"status":"healthy","timestamp":"..."}
    ```
 3. Log in through the UI: the backend automatically issues a Bearer token + temporary API key (`tl_tmp_...` valid for `TEMP_API_KEY_TTL_MINUTES`), attaches `X-API-Key` in memory on API requests, rotates it before expiry, and revokes it when you log out.
+
+---
+
+## 5. Cloudflare Workers & Pages Variables (`cloudflare/wrangler.toml`)
+
+When deploying the serverless Worker backend (`backend/worker.ts`) instead of Express:
+- **Non-secret `[vars]` in `cloudflare/wrangler.toml`:** `ENVIRONMENT`, `APP_URL`, `ALLOWED_ORIGINS`, `TEMP_API_KEY_TTL_MINUTES`, `API_TIMEOUT_MS` (default `25000` ms).
+- **Bindings:** `DB` (D1 database), `CACHE_KV` (KV cache), `RATE_LIMIT_KV` (KV distributed rate limiter), optional `ASSETS_R2` (R2 bucket), and optional native `RL_AUTH` / `RL_BILLING` / `RL_INVENTORY` / `RL_REPORTS` / `RL_READ` rate-limit bindings.
+- **Secrets (never put in `wrangler.toml` or Git):**
+  ```bash
+  npx wrangler secret put SESSION_SECRET --config cloudflare/wrangler.toml --env production
+  npx wrangler secret put ADMIN_PASSCODE --config cloudflare/wrangler.toml --env production
+  ```
+- **Cloudflare Pages frontend env var (public only):** `VITE_API_BASE_URL=https://api.yourdomain.com`.
+
+> See [`docs/CLOUDFLARE_DEPLOYMENT.md`](./docs/CLOUDFLARE_DEPLOYMENT.md) for the complete deployment and `scrypt`→`PBKDF2-SHA256` cutover workflow.
+

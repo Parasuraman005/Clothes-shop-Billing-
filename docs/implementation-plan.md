@@ -30,15 +30,17 @@
 ├── DEPLOYMENT.md                # Netlify, Vercel & Cloudflare deployment guides
 ├── ENV_KEY_SETUP.md             # Keys, secrets & environment setup guide
 ├── metadata.json                # Application metadata & capabilities
-├── package.json                 # Scripts (dev, start, build, preview, lint, clean)
-├── tsconfig.json                # TypeScript config across all 4 workspace folders
+├── package.json                 # Scripts (dev, start, build, preview, lint, cf:*, test:worker, clean)
+├── tsconfig.json                # TypeScript config across workspace folders
 ├── vite.config.ts               # Vite bundler targeting frontend/ -> dist/
-├── data/store.db                # Live SQLite database (WAL mode)
-├── docs/                        # Product, technical, UX, flow, schema & roadmap docs
+├── cloudflare/                  # Wrangler config (dev/staging/prod) & WAF/rate-limit templates
+├── data/store.db                # Live SQLite database (WAL mode — preserved)
+├── docs/                        # Product, technical, UX, flow, schema, roadmap & Cloudflare docs
 ├── shared/                      # Shared pure TypeScript types, permissions, defaults & ESC/POS
-├── database/                    # Connection, 15-table schema, migrations, seeds & ACID queries
-├── backend/                     # Express 4 server, config, middleware, services, controllers & routes
-└── frontend/                    # React 19 SPA, Tailwind v4, API client, components & pages
+├── database/                    # SQLite layer + D1 migrations, rollbacks, seeds & exporter
+├── backend/                     # Express 4 server + Cloudflare Worker API (worker.ts, src/)
+├── frontend/                    # React 19 SPA (public/_headers, public/_redirects, src/)
+└── tests/                       # Automated Worker API test suite (D1/KV SQLite mocks)
 ```
 
 ---
@@ -60,14 +62,22 @@
 ### Phase 4: Interconnected Inventory, Invoices, Sales History, Reports & Settings — **COMPLETED**
 - Added full Inventory & Category CRUD (`PRD-###`, offer pricing, GST slabs), GRN Supplier Invoice tracking & payment settlement, unified Sales & Returns History with bidirectional Original ↔ Return Bill links, persistent `daily_accounts` reconciliation, month-scoped Sales & Monthly Business PDF reports, Rep Incentive reports, Code 128B Barcode Label Studio (with direct product pre-queuing from Inventory), Store Themes/Fonts, Receipt Designer, and customizable global Keyboard Shortcuts.
 
-### Phase 5: Automated Testing & Future Enhancements — **PROPOSED**
-- Add automated Vitest + Supertest API/transaction tests and Playwright E2E checkout/return coverage.
-- Add optional scheduled off-site SQLite `.backup` export and optional cloud PostgreSQL adapter for multi-branch synchronization.
+### Phase 5: Cloudflare Workers, D1, KV, Rate Limiting & Automated Worker Tests — **COMPLETED**
+- Added versioned D1 SQL migrations (`0001_initial_schema.sql`, `0002_cloudflare_enhancements.sql`), rollback SQLs, idempotent seeds, and read-only SQLite-to-D1 data exporter (`database/scripts/export-to-d1.ts`).
+- Built pure Web-Standards Cloudflare Worker backend (`backend/worker.ts` + `backend/src/`) with `PBKDF2-SHA256`, HMAC-SHA256, atomic D1 `batch()` transactions, KV caching, 5-tier distributed rate limiting with temporary blocks & `rate_limit_violations` auditing, strict CORS, daily cron cleanup, and explicit `501` hardware-bridge responses on `/api/printers/*`.
+- Added `cloudflare/wrangler.toml`, `cloudflare/deployment/waf-rate-limit-rules.json`, `frontend/public/_headers`, `frontend/public/_redirects`, and frontend `AbortController` timeout + `Retry-After` handling in `frontend/src/services/httpClient.ts`.
+- Added automated `node:test` suite (`tests/worker.test.ts` with real SQLite D1 & KV mocks) and documented deployment/architecture in `docs/CLOUDFLARE_ARCHITECTURE.md` and `docs/CLOUDFLARE_DEPLOYMENT.md`.
+
+### Phase 6: Future Enhancements — **PROPOSED**
+- Add Playwright browser E2E checkout/return coverage and optional R2 receipt PDF archiving.
+- Live Cloudflare deployment (creating D1/KV resources, uploading `wrangler secret put` secrets, and connecting Cloudflare Pages).
 
 ---
 
 ## 4. Verification Checklist
 
-- [x] `npm run lint` (`tsc --noEmit`) passes cleanly across `frontend`, `backend`, `database`, and `shared`.
-- [x] `npm run build` (`vite build`) produces `dist/` cleanly with assets copied.
-- [x] Updated all documentation (`README.md`, `.env.example`, `DATABASE.md`, `API_DOCUMENTATION.md`, `DEPLOYMENT.md`, and `docs/*.md`) to match the v1.2.0 codebase.
+- [x] `npm run lint` (`tsc --noEmit`) and all 4 project `tsconfig` checks (`frontend`, `backend`, `database`, `backend/tsconfig.worker.json`) pass cleanly.
+- [x] `npm run test:worker` passes all 5 end-to-end Worker test suites against real SQLite D1 migrations and KV mocks.
+- [x] `npm run build` (`vite build`) produces `dist/` cleanly with `_headers`, `_redirects`, and assets copied.
+- [x] Read-only SQLite-to-D1 export/import round-trip verified against `./data/store.db` (all 15 table row counts matched).
+- [x] Updated all documentation (`README.md`, `.env.example`, `DATABASE.md`, `API_DOCUMENTATION.md`, `DEPLOYMENT.md`, `ENV_KEY_SETUP.md`, and `docs/*.md`) to match the current codebase.

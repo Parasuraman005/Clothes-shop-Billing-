@@ -48,20 +48,26 @@ When `database/index.ts` is imported at server startup:
 | `daily_accounts` | Daily cash reconciliation & expenses | `date` (`PRIMARY KEY`, `YYYY-MM-DD`), `opening_balance`, `expenses`, `denoms_json`, `updated_by`, `updated_at` |
 | `audit_logs` | Immutable action trail | `action`, `entity_type`, `entity_id`, `actor_id`, `actor_name`, `details_json`, `created_at` |
 | `temp_api_keys` | Hashed short-lived API keys | `key_hash` (`UNIQUE` SHA-256), `user_id`, `username`, `role`, `expires_at`, `revoked`, `last_used_at` |
+| `rate_limit_violations` *(D1 migration `0002`)* | Abuse & rate-limit audit log (Cloudflare Worker) | `tier`, `client_key`, `ip_address`, `user_id`, `path`, `method`, `blocked_until`, `hit_count`, `created_at` (auto-purged after 30 days by daily cron) |
 
 ---
 
-## 3. Migrations & Seeding Workflow
+## 3. Models, Migrations & Seeding Workflow
 
-- **Running migrations:** Migrations run **automatically** every time `npm run dev` or `npm run start` boots `backend/server.ts`. You do not run a separate CLI migration tool.
-- **Triggering a schema/migration check manually from VS Code terminal:**
+- **Database Row Models:** [`database/models/index.ts`](./database/models/index.ts) defines explicit TypeScript interfaces for all 15 SQLite tables.
+- **Running migrations:** Migrations run **automatically** every time the backend boots (`backend/server.ts`), or manually via [`database/package.json`](./database/package.json) & [`database/cli.ts`](./database/cli.ts):
   ```bash
-  npx tsx -e "import { checkDatabaseHealth, closeDatabase } from './database/index.ts'; console.log('DB OK:', checkDatabaseHealth()); closeDatabase();"
+  # Check SQLite connection & table row counts (read-only)
+  npx tsx database/cli.ts status
+
+  # Or from inside database/:
+  cd database && npm run health
+  cd database && npm run migrate
   ```
 - **Adding a new migration:**
-  1. Add new tables or columns to `database/schema/schema.ts` for fresh installs.
+  1. Add new tables or columns to `database/schema/schema.ts` for fresh installs (and update `database/models/index.ts`).
   2. Add an idempotent `getCols(db, 'table_name')` check and `ALTER TABLE` / `CREATE INDEX IF NOT EXISTS` block inside `runMigrations(db)` in `database/migrations/migrations.ts`.
-  3. Restart the backend (`npm run dev`).
+  3. Run `cd database && npm run migrate` or restart the backend (`npm run dev`).
 
 ---
 
@@ -128,3 +134,20 @@ Or using `better-sqlite3`'s native `.backup()` API in Node.js:
 ```bash
 node -e "const Database = require('better-sqlite3'); const db = new Database('./data/store.db'); db.backup('./data/store-backup-' + Date.now() + '.db').then(() => { console.log('Backup complete'); db.close(); });"
 ```
+
+---
+
+## 6. Cloudflare D1 Migrations, Seeds & Read-Only Export
+
+For **Cloudflare Workers + D1** deployments, versioned SQL files live alongside the existing `better-sqlite3` layer (without modifying `./data/store.db`):
+
+- **Forward migrations:** `database/migrations/0001_initial_schema.sql` (15 core tables + 28 indexes) and `database/migrations/0002_cloudflare_enhancements.sql` (`rate_limit_violations` table + 8 composite reporting/lookup indexes).
+- **Rollback scripts:** `database/migrations/rollbacks/0001_initial_schema.down.sql` and `0002_cloudflare_enhancements.down.sql` (stored under `rollbacks/` so Wrangler ignores them during forward applies).
+- **Idempotent seeds:** `database/seed/0001_seed_defaults.sql` and `database/seed/0002_seed_sample_products.sql`.
+- **Read-only live data exporter (`database/scripts/export-to-d1.ts`):**
+  ```bash
+  # Exports ./data/store.db -> database/exports/d1-data-import.sql (gitignored)
+  # Excludes ephemeral temp_api_keys unless --include-temp-keys is passed
+  npm run cf:export-d1
+  ```
+- **D1 atomicity & auth cutover:** D1 writes use `db.batch([...])` paired with SQLite `CHECK (>= 0)` rollback guards (`d1BillingService.ts`). Imported legacy Node `scrypt` password hashes fail closed on Workers until reset to `PBKDF2-SHA256` via `ADMIN_PASSCODE` bootstrap (see [`docs/CLOUDFLARE_DEPLOYMENT.md`](./docs/CLOUDFLARE_DEPLOYMENT.md)).

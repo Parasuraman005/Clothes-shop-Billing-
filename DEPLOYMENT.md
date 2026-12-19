@@ -6,9 +6,10 @@ This guide explains how **ThreadLine Retail POS** builds and deploys, including 
 
 ## 1. Architecture & Hosting Compatibility Overview
 
-inspecting `package.json`, `vite.config.ts`, `backend/server.ts`, and `database/config/connection.ts` reveals:
-- **Frontend (`frontend/`):** Static React 19 + Tailwind CSS v4 + Vite 8 SPA (`npm run build` outputs to `dist/`).
-- **Backend (`backend/server.ts`):** Persistent Node.js + Express 4 server (`tsx backend/server.ts`), using `better-sqlite3` (a native C++ addon) and local disk storage (`./data/store.db` in WAL mode).
+Inspecting `frontend/package.json`, `backend/package.json`, `database/package.json`, `backend/server.ts`, and `database/config/connection.ts`:
+- **Frontend (`frontend/`):** Independent React 19 + Tailwind CSS v4 + Vite 8 SPA (`npm run build` at root outputs to `dist/`, or `cd frontend && npm run build` outputs to `frontend/dist/`).
+- **Backend (`backend/`):** Independent Node.js + Express 4 REST API server (`cd backend && npm run start`, or root `npm run start`), supporting `STANDALONE_BACKEND=true` (pure API mode) as well as unified static serving.
+- **Database (`database/`):** Embedded SQLite 3 (`better-sqlite3`, a native C++ addon) writing to `./data/store.db` in WAL mode.
 
 ### Why You Cannot Run `better-sqlite3` Directly on Pure Serverless Functions
 Netlify Functions, Vercel Serverless Functions, and Cloudflare Workers run in **ephemeral, stateless isolates/containers** where:
@@ -17,22 +18,25 @@ Netlify Functions, Vercel Serverless Functions, and Cloudflare Workers run in **
 
 ### Recommended Production Topology
 1. **Option 1 — Single-Server Full Stack (Easiest & Preserves Direct LAN/USB Printing):**
-   Run `npm run build && NODE_ENV=production npm run start` on a persistent Node.js host with disk storage (e.g., **Cloud Run + Cloud Storage/Persistent Volume**, **Render Web Service with Persistent Disk**, **Railway with Volume**, **Fly.io with Volume**, or a **Linux VPS / Store PC**). Serve both `dist/` and `/api/*` from port `3000`.
-2. **Option 2 — Split Hosting (Netlify / Vercel / Cloudflare Pages Frontend + Persistent Backend):**
-   - Deploy **`dist/`** (the Vite React frontend) to **Netlify**, **Vercel**, or **Cloudflare Pages** with `VITE_API_BASE_URL=https://api.yourshop.com`.
-   - Host the **Express + SQLite backend** on a persistent-disk Node host (or on your **Store PC via Cloudflare Tunnel** so thermal printers & `./data/store.db` stay local while accessible over HTTPS!).
+   Run `npm run build && NODE_ENV=production npm run start` on a persistent Node.js host with disk storage (e.g., **Cloud Run + Persistent Volume**, **Render Web Service with Persistent Disk**, **Railway with Volume**, **Fly.io with Volume**, or a **Linux VPS / Store PC**). Serve both `dist/` and `/api/*` from port `3000`.
+2. **Option 2 — Split Independent Hosting (Netlify / Vercel / Cloudflare Pages Frontend + Standalone Express Backend):**
+   - Deploy **`frontend/`** (`cd frontend && npm run build` -> `frontend/dist`, or root `npm run build` -> `dist`) to **Netlify**, **Vercel**, or **Cloudflare Pages** with `VITE_API_BASE_URL=https://api.yourshop.com`.
+   - Host **`backend/`** (`cd backend && npm run start` with `STANDALONE_BACKEND=true`) alongside **`database/`** and **`shared/`** on a persistent-disk Node host (or on your **Store PC via Cloudflare Tunnel**).
    - Configure `APP_URL` and `ALLOWED_ORIGINS` on the backend to match your Netlify / Vercel / Cloudflare frontend URL.
+3. **Option 3 — Native Cloudflare Serverless Stack (Pages + Workers + D1 + KV):**
+   - Deploy `dist/` to **Cloudflare Pages** (security headers & SPA routing pre-configured in `frontend/public/_headers` and `frontend/public/_redirects`).
+   - Deploy `backend/worker.ts` to **Cloudflare Workers** backed by **D1**, **KV** (`CACHE_KV`, `RATE_LIMIT_KV`), and WAF/rate-limit rules (`cloudflare/wrangler.toml`, `cloudflare/deployment/waf-rate-limit-rules.json`).
+   - Note: Direct USB/CUPS/TCP-9100 printer sockets return HTTP `501` on Workers; use browser thermal printing or a local store print bridge. See [`docs/CLOUDFLARE_ARCHITECTURE.md`](./docs/CLOUDFLARE_ARCHITECTURE.md) and [`docs/CLOUDFLARE_DEPLOYMENT.md`](./docs/CLOUDFLARE_DEPLOYMENT.md).
 
 ---
 
 ## 2. Production Build Settings (Shared Across Platforms)
 
-- **Install Command:** `npm install`
-- **Build Command:** `npm run build`
-- **Output / Publish Directory:** `dist` (configured in `vite.config.ts` -> `build.outDir`)
+- **Root Build:** `npm install` -> `npm run build` -> output `dist`
+- **Frontend-Only Build:** `cd frontend && npm install && npm run build` -> output `frontend/dist`
 - **Node.js Version:** `20` or `22` (`>= 20`)
 
-Verify the production build locally in VS Code before deploying:
+Verify all TypeScript layers and production builds locally in VS Code before deploying:
 ```bash
 npm run lint
 npm run build
@@ -109,7 +113,7 @@ You should see `dist/index.html` and `dist/assets/` created cleanly with zero Ty
 2. Configure build settings:
    - **Build command:** `npm run build`
    - **Build output directory:** `dist`
-   - *(Note: Cloudflare Pages automatically serves `dist/index.html` for unknown paths when no `_redirects` overrides it, giving built-in SPA routing.)*
+   - *(`frontend/public/_redirects` and `frontend/public/_headers` are already included and copied into `dist/` automatically for SPA fallback and security headers.)*
 3. Under **Settings -> Environment variables** (Production):
    - `NODE_VERSION` = `22`
    - `VITE_API_BASE_URL` = `https://api.yourdomain.com` *(no trailing slash)*
@@ -142,6 +146,9 @@ Because this app uses **SQLite (`better-sqlite3`)** and **local LAN/USB thermal 
    cloudflared tunnel run --url http://127.0.0.1:3000 <your-tunnel-name>
    ```
 4. Set `VITE_API_BASE_URL=https://api.yourdomain.com` in Cloudflare Pages and redeploy `dist/`.
+
+### Part C: Native Cloudflare Workers + D1 + KV Deployment (No Local PC / VPS Needed)
+For full edge-hosted deployment using `backend/worker.ts`, **Cloudflare D1**, **Cloudflare KV**, and **WAF Rate Limiting**, follow the complete step-by-step runbook in [`docs/CLOUDFLARE_DEPLOYMENT.md`](./docs/CLOUDFLARE_DEPLOYMENT.md) (Wrangler resource creation, D1 migrations, read-only SQLite export via `npm run cf:export-d1`, `scrypt`→`PBKDF2-SHA256` password reset cutover, secrets, CI/CD, and backups).
 
 ---
 
