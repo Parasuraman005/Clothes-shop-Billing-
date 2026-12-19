@@ -1,0 +1,6 @@
+{
+  "name": "ThreadLine Retail POS",
+  "description": "Clothing Store Billing, Inventory, Supplier Invoice, Barcode, Sales History, Reporting, and Staff Access Management Web Application.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
