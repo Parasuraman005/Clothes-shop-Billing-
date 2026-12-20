@@ -1,0 +1,22 @@
+{
+  "name": "threadline-pos-database",
+  "private": true,
+  "version": "1.2.0",
+  "type": "module",
+  "scripts": {
+    "health": "tsx cli.ts health",
+    "migrate": "tsx cli.ts migrate",
+    "status": "tsx cli.ts status",
+    "lint": "tsc --noEmit"
+  },
+  "dependencies": {
+    "better-sqlite3": "^13.2.0",
+    "dotenv": "^17.2.3"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/node": "^22.14.0",
+    "tsx": "^4.21.0",
+    "typescript": "^7.0.2"
+  }
+}

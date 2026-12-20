@@ -1,0 +1,149 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: var(--theme-font-display, "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif);
+  --font-sans: var(--theme-font-sans, "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif);
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+:root {
+  --theme-font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --theme-font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --theme-primary: #173B57;
+  --theme-primary-dark: #123047;
+  --theme-accent: #2878B5;
+  --theme-accent-hover: #1f6397;
+  --theme-surface-tint: #EAF3FA;
+  --theme-surface-tint-hover: #d8eaf8;
+  --theme-surface-tint-border: #C7DFF2;
+  --theme-bg: #F5F7FA;
+  --theme-border: #DCE3EC;
+  --theme-text: #263445;
+  --theme-muted: #5A6B7F;
+}
+
+@layer base {
+  html, body {
+    font-family: var(--theme-font-sans, "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif);
+    background-color: var(--theme-bg);
+    color: var(--theme-text);
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--theme-font-display, var(--theme-font-sans, "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif));
+  }
+
+  input, button, select, textarea {
+    font-family: inherit;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Global Theme Overrides (applies dynamically across all pages, login, headers, footers, buttons, and tables) */
+[data-theme]:not([data-theme="navy_retail"]) .bg-\[\#173B57\] {
+  background-color: var(--theme-primary) !important;
+}
+[data-theme]:not([data-theme="navy_retail"]) .text-\[\#173B57\] {
+  color: var(--theme-primary) !important;
+}
+[data-theme]:not([data-theme="navy_retail"]) .border-\[\#123047\] {
+  border-color: var(--theme-primary-dark) !important;
+}
+[data-theme]:not([data-theme="navy_retail"]) .bg-\[\#2878B5\] {
+  background-color: var(--theme-accent) !important;
+}
+[data-theme]:not([data-theme="navy_retail"]) .hover\:bg-\[\#1f6397\]:hover {
+  background-color: var(--theme-accent-hover) !important;
+}
+[data-theme]:not([data-theme="navy_retail"]) .hover\:bg-\[\#2878B5\]:hover {
+  background-color: var(--theme-accent) !important;
+}
+[data-theme]:not([data-theme="navy_retail"]) .text-\[\#2878B5\] {
+  color: var(--theme-accent) !important;
+}
+[data-theme]:not([data-theme="navy_retail"]) .border-\[\#2878B5\] {
+  border-color: var(--theme-accent) !important;
+}
+[data-theme]:not([data-theme="navy_retail"]) .hover\:border-\[\#2878B5\]:hover {
+  border-color: var(--theme-accent) !important;
+}
+[data-theme]:not([data-theme="navy_retail"]) .focus\:border-\[\#2878B5\]:focus {
+  border-color: var(--theme-accent) !important;
+}
+[data-theme]:not([data-theme="navy_retail"]) .bg-\[\#EAF3FA\] {
+  background-color: var(--theme-surface-tint) !important;
+}
+[data-theme]:not([data-theme="navy_retail"]) .hover\:bg-\[\#EAF3FA\]:hover {
+  background-color: var(--theme-surface-tint) !important;
+}
+[data-theme]:not([data-theme="navy_retail"]) .hover\:bg-\[\#d8eaf8\]:hover {
+  background-color: var(--theme-surface-tint-hover) !important;
+}
+[data-theme]:not([data-theme="navy_retail"]) .border-\[\#C7DFF2\] {
+  border-color: var(--theme-surface-tint-border) !important;
+}
+[data-theme]:not([data-theme="navy_retail"]) .bg-\[\#F5F7FA\] {
+  background-color: var(--theme-bg) !important;
+}
+[data-theme]:not([data-theme="navy_retail"]) .border-\[\#DCE3EC\] {
+  border-color: var(--theme-border) !important;
+}
+[data-theme]:not([data-theme="navy_retail"]) .text-\[\#263445\] {
+  color: var(--theme-text) !important;
+}
+[data-theme]:not([data-theme="navy_retail"]) .text-\[\#5A6B7F\] {
+  color: var(--theme-muted) !important;
+}
+
+/* Thermal receipt, barcode sheet, and settings test print styles */
+@media print {
+  @page {
+    margin: 4mm;
+  }
+
+  body * {
+    visibility: hidden !important;
+  }
+
+  #thermal-print-area,
+  #thermal-print-area *,
+  #barcode-print-area,
+  #barcode-print-area *,
+  #settings-test-print-area,
+  #settings-test-print-area * {
+    visibility: visible !important;
+  }
+
+  #thermal-print-area,
+  #settings-test-print-area {
+    position: fixed !important;
+    left: 0 !important;
+    top: 0 !important;
+    width: 100% !important;
+    max-width: 80mm !important;
+    margin: 0 !important;
+    padding: 4mm !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    box-shadow: none !important;
+    border: none !important;
+  }
+
+  #barcode-print-area {
+    position: fixed !important;
+    left: 0 !important;
+    top: 0 !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 4mm !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+}

@@ -1,0 +1,132 @@
+# ==============================================================================
+# ThreadLine Retail POS — Cloudflare Workers Configuration
+# Replace placeholder D1 / KV IDs with real IDs created via:
+#   npx wrangler d1 create threadline-pos-db
+#   npx wrangler kv namespace create CACHE_KV
+#   npx wrangler kv namespace create RATE_LIMIT_KV
+# Set secrets via `wrangler secret put` (NEVER commit secret values here):
+#   npx wrangler secret put SESSION_SECRET
+#   npx wrangler secret put ADMIN_PASSCODE   # optional emergency override
+# ==============================================================================
+
+name = "threadline-pos-api"
+main = "../backend/worker.ts"
+compatibility_date = "2025-05-01"
+compatibility_flags = []
+
+[vars]
+ENVIRONMENT = "development"
+APP_URL = "http://localhost:5173"
+ALLOWED_ORIGINS = "http://localhost:3000,http://127.0.0.1:3000,http://localhost:5173,http://127.0.0.1:5173"
+TEMP_API_KEY_TTL_MINUTES = "15"
+API_TIMEOUT_MS = "25000"
+
+# Daily cleanup cron (03:00 UTC): purges expired temp API keys & old rate-limit violation rows
+[triggers]
+crons = ["0 3 * * *"]
+
+# --- Default / Local D1 & KV Bindings (used by `wrangler dev`) ---
+[[d1_databases]]
+binding = "DB"
+database_name = "threadline-pos-db"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "../database/migrations"
+
+[[kv_namespaces]]
+binding = "CACHE_KV"
+id = "REPLACE_WITH_CACHE_KV_NAMESPACE_ID"
+
+[[kv_namespaces]]
+binding = "RATE_LIMIT_KV"
+id = "REPLACE_WITH_RATE_LIMIT_KV_NAMESPACE_ID"
+
+# Optional R2 bucket for future receipt PDFs / store logos
+# [[r2_buckets]]
+# binding = "ASSETS_R2"
+# bucket_name = "threadline-pos-assets"
+
+# Optional Native Cloudflare Rate Limiting API bindings (faster than KV at global edge).
+# Uncomment when deploying to a Cloudflare Workers plan supporting `[[ratelimits]]`.
+# Note: namespace_id must be unique positive integers per rule.
+#
+# [[ratelimits]]
+# name = "RL_AUTH"
+# namespace_id = "1001"
+# simple = { limit = 10, period = 60 }
+#
+# [[ratelimits]]
+# name = "RL_BILLING"
+# namespace_id = "1002"
+# simple = { limit = 60, period = 60 }
+#
+# [[ratelimits]]
+# name = "RL_INVENTORY"
+# namespace_id = "1003"
+# simple = { limit = 90, period = 60 }
+#
+# [[ratelimits]]
+# name = "RL_REPORTS"
+# namespace_id = "1004"
+# simple = { limit = 30, period = 60 }
+#
+# [[ratelimits]]
+# name = "RL_READ"
+# namespace_id = "1005"
+# simple = { limit = 180, period = 60 }
+
+[observability]
+enabled = true
+
+# ==============================================================================
+# Staging Environment: npx wrangler deploy --config cloudflare/wrangler.toml --env staging
+# ==============================================================================
+[env.staging]
+name = "threadline-pos-api-staging"
+
+[env.staging.vars]
+ENVIRONMENT = "staging"
+APP_URL = "https://staging.threadline-pos.pages.dev"
+ALLOWED_ORIGINS = "https://staging.threadline-pos.pages.dev"
+TEMP_API_KEY_TTL_MINUTES = "15"
+API_TIMEOUT_MS = "25000"
+
+[[env.staging.d1_databases]]
+binding = "DB"
+database_name = "threadline-pos-db-staging"
+database_id = "REPLACE_WITH_STAGING_D1_DATABASE_ID"
+migrations_dir = "../database/migrations"
+
+[[env.staging.kv_namespaces]]
+binding = "CACHE_KV"
+id = "REPLACE_WITH_STAGING_CACHE_KV_ID"
+
+[[env.staging.kv_namespaces]]
+binding = "RATE_LIMIT_KV"
+id = "REPLACE_WITH_STAGING_RATE_LIMIT_KV_ID"
+
+# ==============================================================================
+# Production Environment: npx wrangler deploy --config cloudflare/wrangler.toml --env production
+# ==============================================================================
+[env.production]
+name = "threadline-pos-api-production"
+
+[env.production.vars]
+ENVIRONMENT = "production"
+APP_URL = "https://pos.yourdomain.com"
+ALLOWED_ORIGINS = "https://pos.yourdomain.com"
+TEMP_API_KEY_TTL_MINUTES = "15"
+API_TIMEOUT_MS = "25000"
+
+[[env.production.d1_databases]]
+binding = "DB"
+database_name = "threadline-pos-db-production"
+database_id = "REPLACE_WITH_PRODUCTION_D1_DATABASE_ID"
+migrations_dir = "../database/migrations"
+
+[[env.production.kv_namespaces]]
+binding = "CACHE_KV"
+id = "REPLACE_WITH_PRODUCTION_CACHE_KV_ID"
+
+[[env.production.kv_namespaces]]
+binding = "RATE_LIMIT_KV"
+id = "REPLACE_WITH_PRODUCTION_RATE_LIMIT_KV_ID"

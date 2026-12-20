@@ -1,0 +1,17 @@
+User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /admin
+Disallow: /dashboard
+Disallow: /billing
+Disallow: /checkout
+Disallow: /payment
+Disallow: /inventory
+Disallow: /invoices
+Disallow: /sales
+Disallow: /users
+Disallow: /reports
+Disallow: /barcodes
+Disallow: /settings
+
+Sitemap: https://ais-pre-xxgwokf7gk3qtbh2vemzrh-13777060248.asia-east1.run.app/sitemap.xml

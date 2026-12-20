@@ -1,0 +1,54 @@
+{
+  "description": "Cloudflare WAF and Edge Rate Limiting rule templates for ThreadLine Retail POS. Apply on your Cloudflare Zone (Security -> WAF) when routing the Worker behind a custom domain such as api.yourdomain.com.",
+  "rate_limiting_rules": [
+    {
+      "name": "ThreadLine Auth Brute-Force Shield",
+      "expression": "(http.request.uri.path in {\"/api/auth/login\" \"/api/auth/setup-admin\"}) and http.request.method eq \"POST\"",
+      "characteristics": ["ip.src", "cf.colo.id"],
+      "period_seconds": 60,
+      "requests_per_period": 10,
+      "action": "block",
+      "mitigation_timeout_seconds": 600,
+      "notes": "Works alongside Worker-level KV sliding window (10 req / 15 min, 30 min temp block)."
+    },
+    {
+      "name": "ThreadLine Billing & Returns Abuse Shield",
+      "expression": "(starts_with(http.request.uri.path, \"/api/bills\") or starts_with(http.request.uri.path, \"/api/returns\") or starts_with(http.request.uri.path, \"/api/invoices\")) and (http.request.method in {\"POST\" \"PUT\" \"DELETE\"})",
+      "characteristics": ["ip.src", "cf.colo.id"],
+      "period_seconds": 60,
+      "requests_per_period": 80,
+      "action": "managed_challenge",
+      "mitigation_timeout_seconds": 300
+    },
+    {
+      "name": "ThreadLine Reports Heavy Query Guard",
+      "expression": "starts_with(http.request.uri.path, \"/api/reports\") or starts_with(http.request.uri.path, \"/api/audit-logs\")",
+      "characteristics": ["ip.src", "cf.colo.id"],
+      "period_seconds": 60,
+      "requests_per_period": 40,
+      "action": "block",
+      "mitigation_timeout_seconds": 180
+    },
+    {
+      "name": "ThreadLine Global API Spike Protection",
+      "expression": "starts_with(http.request.uri.path, \"/api/\")",
+      "characteristics": ["ip.src", "cf.colo.id"],
+      "period_seconds": 10,
+      "requests_per_period": 60,
+      "action": "block",
+      "mitigation_timeout_seconds": 60
+    }
+  ],
+  "waf_custom_rules": [
+    {
+      "name": "Block non-API scanner paths on API subdomain",
+      "expression": "http.host eq \"api.yourdomain.com\" and not starts_with(http.request.uri.path, \"/api/\")",
+      "action": "block"
+    },
+    {
+      "name": "Block unexpected HTTP methods",
+      "expression": "not (http.request.method in {\"GET\" \"POST\" \"PUT\" \"PATCH\" \"DELETE\" \"OPTIONS\" \"HEAD\"})",
+      "action": "block"
+    }
+  ]
+}
