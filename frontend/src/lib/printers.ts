@@ -69,7 +69,7 @@ interface WebBluetoothDevice {
   };
 }
 
-interface NavigatorWithHardware extends Navigator {
+type NavigatorWithHardware = Omit<Navigator, 'usb' | 'serial' | 'bluetooth'> & {
   usb?: {
     getDevices: () => Promise<WebUsbDevice[]>;
     requestDevice: (opts: { filters: Array<Record<string, unknown>> }) => Promise<WebUsbDevice>;
@@ -85,7 +85,7 @@ interface NavigatorWithHardware extends Navigator {
       optionalServices?: Array<string | number>;
     }) => Promise<WebBluetoothDevice>;
   };
-}
+};
 
 // Active browser hardware handles held strictly in memory
 const usbHandleMap = new Map<string, WebUsbDevice>();

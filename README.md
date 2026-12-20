@@ -28,7 +28,7 @@ ThreadLine Retail POS is a full-stack point-of-sale (POS) and retail operations 
 ## Technology Stack
 
 - **Frontend (`frontend/`):** React 19, TypeScript, Tailwind CSS v4 (`@tailwindcss/vite`), Lucide Icons (`lucide-react`), Vite 8
-- **Backend (`backend/`):** Node.js `>=22.12.0`, Express 4 (executed via `tsx` + `cross-env`, supporting `--port`, `--host`, `--standalone`, and `--production` CLI flags, and attaching Vite 8 HMR WebSockets via `ws: { server: httpServer }`), plus Cloudflare Workers runtime (`backend/worker.ts` + `backend/src/`), HMAC-SHA256 stateless Bearer tokens, `crypto.scrypt` (Express) / Web Crypto `PBKDF2-SHA256` (Workers), short-lived temporary API keys (`X-API-Key`), rate limiting, caching, and origin-validated CORS
+- **Backend (`backend/`):** Node.js 26 (latest LTS), Express 4 (executed via `tsx` + `cross-env`, supporting `--port`, `--host`, `--standalone`, and `--production` CLI flags, and attaching Vite 8 HMR WebSockets via `ws: { server: httpServer }`), plus Cloudflare Workers runtime (`backend/worker.ts` + `backend/src/`), HMAC-SHA256 stateless Bearer tokens, `crypto.scrypt` (Express) / Web Crypto `PBKDF2-SHA256` (Workers), short-lived temporary API keys (`X-API-Key`), rate limiting, caching, and origin-validated CORS
 - **Database (`database/`):** SQLite 3 (`better-sqlite3`, WAL mode) for local/self-hosted + versioned Cloudflare D1 SQL migrations, rollback scripts, seeds, and read-only SQLite-to-D1 exporter
 - **Shared Contracts (`shared/`):** Pure TypeScript domain types (`types.ts`), RBAC permission defaults (`permissions.ts`), store defaults (`settingsDefaults.ts`), ESC/POS & label builders (`escpos.ts`), and local-timezone date helpers (`dateUtils.ts`)
 
@@ -79,7 +79,7 @@ ThreadLine Retail POS is a full-stack point-of-sale (POS) and retail operations 
 ## Quick Start in VS Code
 
 ### 1. Prerequisites
-- **Node.js `>=22.12.0`** (Node.js 22 LTS recommended — includes prebuilt `better-sqlite3@13.2.0` binaries for Windows x64/ARM64, macOS, and Linux) and **npm `>=10.0.0`**
+- **Node.js `26`** (latest 26.x LTS, pinned via `.node-version` and `.nvmrc` — `better-sqlite3@13.2.0` ships N-API prebuilt binaries) and **npm `>=10.0.0`**
 - **VS Code** (recommended extensions: *ESLint*, *Tailwind CSS IntelliSense*, *SQLite Viewer*)
 
 ### 2. Install & Configure

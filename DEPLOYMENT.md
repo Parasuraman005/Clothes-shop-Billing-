@@ -8,7 +8,7 @@ This guide explains how **ThreadLine Retail POS** builds and deploys, including 
 
 Inspecting `frontend/package.json`, `backend/package.json`, `database/package.json`, `backend/server.ts`, and `database/config/connection.ts`:
 - **Frontend (`frontend/`):** Independent React 19 + Tailwind CSS v4 + Vite 8 SPA (`npm run build` at root outputs to `dist/`, or `cd frontend && npm run build` outputs to `frontend/dist/`).
-- **Backend (`backend/`):** Independent Node.js (`>=22.12.0`) + Express 4 REST API server (`cd backend && npm run start`, or root `npm run dev:backend`), using `cross-env` for `STANDALONE_BACKEND=true` / `NODE_ENV=production` (plus `--standalone` / `--production` / `--port` / `--host` CLI flags).
+- **Backend (`backend/`):** Independent Node.js (`26` LTS) + Express 4 REST API server (`cd backend && npm run start`, or root `npm run dev:backend`), using `cross-env` for `STANDALONE_BACKEND=true` / `NODE_ENV=production` (plus `--standalone` / `--production` / `--port` / `--host` CLI flags).
 - **Database (`database/`):** Embedded SQLite 3 (`better-sqlite3`, a native C++ addon) writing to `./data/store.db` in WAL mode.
 
 ### Why You Cannot Run `better-sqlite3` Directly on Pure Serverless Functions
@@ -34,7 +34,7 @@ Netlify Functions, Vercel Serverless Functions, and Cloudflare Workers run in **
 
 - **Root Build:** `npm install` -> `npm run build` -> output `dist`
 - **Frontend-Only Build:** `cd frontend && npm install && npm run build` -> output `frontend/dist`
-- **Node.js Version:** `22` LTS (`>=22.12.0`, required by `better-sqlite3@13.2.0` and `vite@8`)
+- **Node.js Version:** `26` (latest 26.x LTS, pinned in `.node-version` and `.nvmrc`)
 
 Verify all TypeScript layers and production builds locally in VS Code before deploying:
 ```bash
@@ -117,7 +117,7 @@ You should see `dist/index.html` and `dist/assets/` created cleanly with zero Ty
    - **Build output directory:** `dist`
    - *(`frontend/public/_headers` is copied into `dist/` automatically for security headers, and SPA fallback is configured natively via `frontend/wrangler.jsonc` `"not_found_handling": "single-page-application"` for Workers Static Assets or automatically on Cloudflare Pages — do **not** add `/* /index.html 200` to `_redirects` on Workers Static Assets, as it triggers error `100324` infinite loop.)*
 3. Under **Settings -> Environment variables** (Production):
-   - `NODE_VERSION` = `22`
+   - `NODE_VERSION` = `26`
    - `VITE_API_BASE_URL` = `https://api.yourdomain.com` *(no trailing slash)*
 4. Deploy directly via **Wrangler CLI (optional)**:
    ```bash

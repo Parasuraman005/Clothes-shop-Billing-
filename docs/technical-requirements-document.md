@@ -39,7 +39,7 @@ ThreadLine Retail POS is a three-layer full-stack TypeScript single-page web app
 | `cross-env` | `^10.1.0` | Cross-platform env-var assignment (`STANDALONE_BACKEND=true`, `NODE_ENV=production`) on Windows PowerShell/CMD, macOS, and Linux |
 | `@types/node`, `@types/express`, `@types/react`, `@types/react-dom`, `@types/better-sqlite3` | Current | TypeScript definitions across all layers |
 
-> **Runtime requirement (`package.json` `engines`):** Node.js `>=22.12.0` (Node 22 LTS recommended so `better-sqlite3@13.2.0` loads its bundled prebuilt binary on Windows/macOS/Linux) and npm `>=10.0.0`. npm `workspaces` (`["frontend", "backend", "database"]`) hoist dependencies cleanly from root.
+> **Runtime requirement (`package.json` `engines`, `.node-version`, `.nvmrc`):** Node.js `>=26` (latest 26.x LTS — `better-sqlite3@13.2.0` uses N-API prebuilt binaries) and npm `>=10.0.0`. npm `workspaces` (`["frontend", "backend", "database"]`) hoist dependencies cleanly from root.
 
 ---
 

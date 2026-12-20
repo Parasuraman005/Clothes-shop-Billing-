@@ -7,7 +7,7 @@
 
 ## 1. Prerequisites & Local Environment Setup
 
-- **Node.js:** `>=22.12.0` (Node 22 LTS recommended) with `npm >=10.0.0` (or `bun`).
+- **Node.js:** `>=26` (latest 26.x LTS, pinned in `.node-version` and `.nvmrc`) with `npm >=10.0.0` (or `bun`).
 - **Environment:** Copy `/.env.example` to `/.env` (`cp .env.example .env`) and configure optional overrides (`PORT`, `DB_PATH`, `SESSION_SECRET`, `ALLOWED_ORIGINS`, `VITE_API_BASE_URL`).
 - **Run & Verify:**
   ```bash
