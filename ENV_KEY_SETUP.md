@@ -6,7 +6,7 @@ This guide explains **which file to edit**, **where to obtain or generate each k
 
 ## 1. Which File Should You Edit?
 
-Both the **Backend** (`backend/server.ts` via `import 'dotenv/config'`) and the **Frontend bundler** (`vite.config.ts` via `envDir: __dirname`) read environment variables from **one root `.env` file** at the repository root:
+Both the **Backend** (`backend/config/bootstrapEnv.ts`, loading root `.env` then overriding with `backend/.env` while preserving explicit `cross-env`/shell `STANDALONE_BACKEND` and `NODE_ENV`) and the **Frontend bundler** (`vite.config.ts` via `envDir` resolved from `fileURLToPath(import.meta.url)`) read environment variables from the **root `.env` file** at the repository root:
 
 ```text
 /

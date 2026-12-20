@@ -7,7 +7,7 @@
 
 ## 1. Prerequisites & Local Environment Setup
 
-- **Node.js:** v20+ (v22+ recommended) with `npm` (or `bun`).
+- **Node.js:** `>=22.12.0` (Node 22 LTS recommended) with `npm >=10.0.0` (or `bun`).
 - **Environment:** Copy `/.env.example` to `/.env` (`cp .env.example .env`) and configure optional overrides (`PORT`, `DB_PATH`, `SESSION_SECRET`, `ALLOWED_ORIGINS`, `VITE_API_BASE_URL`).
 - **Run & Verify:**
   ```bash
@@ -39,7 +39,7 @@
 ├── shared/                      # Shared pure TypeScript types, permissions, defaults & ESC/POS
 ├── database/                    # SQLite layer + D1 migrations, rollbacks, seeds & exporter
 ├── backend/                     # Express 4 server + Cloudflare Worker API (worker.ts, src/)
-├── frontend/                    # React 19 SPA (public/_headers, public/_redirects, src/)
+├── frontend/                    # React 19 SPA (wrangler.jsonc, public/_headers, src/)
 └── tests/                       # Automated Worker API test suite (D1/KV SQLite mocks)
 ```
 
@@ -65,7 +65,8 @@
 ### Phase 5: Cloudflare Workers, D1, KV, Rate Limiting & Automated Worker Tests — **COMPLETED**
 - Added versioned D1 SQL migrations (`0001_initial_schema.sql`, `0002_cloudflare_enhancements.sql`), rollback SQLs, idempotent seeds, and read-only SQLite-to-D1 data exporter (`database/scripts/export-to-d1.ts`).
 - Built pure Web-Standards Cloudflare Worker backend (`backend/worker.ts` + `backend/src/`) with `PBKDF2-SHA256`, HMAC-SHA256, atomic D1 `batch()` transactions, KV caching, 5-tier distributed rate limiting with temporary blocks & `rate_limit_violations` auditing, strict CORS, daily cron cleanup, and explicit `501` hardware-bridge responses on `/api/printers/*`.
-- Added `cloudflare/wrangler.toml`, `cloudflare/deployment/waf-rate-limit-rules.json`, `frontend/public/_headers`, `frontend/public/_redirects`, and frontend `AbortController` timeout + `Retry-After` handling in `frontend/src/services/httpClient.ts`.
+- Added `cloudflare/wrangler.toml`, `cloudflare/deployment/waf-rate-limit-rules.json`, `frontend/wrangler.jsonc` (native `"not_found_handling": "single-page-application"` SPA fallback — removed `frontend/public/_redirects` to avoid Cloudflare error `100324`), `frontend/public/_headers`, and frontend `AbortController` timeout + `Retry-After` handling in `frontend/src/services/httpClient.ts`.
+- Configured root npm `workspaces`, `engines`, `cross-env`, single hoisted `esbuild@0.28.2`, Vite 8 shared HTTP-server HMR (`ws: { server: httpServer }`), and `--port`/`--host` CLI flags.
 - Added automated `node:test` suite (`tests/worker.test.ts` with real SQLite D1 & KV mocks) and documented deployment/architecture in `docs/CLOUDFLARE_ARCHITECTURE.md` and `docs/CLOUDFLARE_DEPLOYMENT.md`.
 
 ### Phase 6: Future Enhancements — **PROPOSED**
@@ -76,8 +77,10 @@
 
 ## 4. Verification Checklist
 
+- [x] `npm install` completes cleanly with zero `ERESOLVE`/peer conflicts and a single hoisted `esbuild@0.28.2`.
 - [x] `npm run lint` (`tsc --noEmit`) and all 4 project `tsconfig` checks (`frontend`, `backend`, `database`, `backend/tsconfig.worker.json`) pass cleanly.
 - [x] `npm run test:worker` passes all 5 end-to-end Worker test suites against real SQLite D1 migrations and KV mocks.
-- [x] `npm run build` (`vite build`) produces `dist/` cleanly with `_headers`, `_redirects`, and assets copied.
+- [x] `npm run build` (`vite build`) produces `dist/` cleanly with `_headers` and assets copied (no `_redirects` loop rule).
+- [x] Express + SQLite smoke test verified health, CORS (`:5173`), admin setup/login, sales rep, product CRUD, billing stock deduction, sales history, return stock restoration, and dashboard/reports/settings.
 - [x] Read-only SQLite-to-D1 export/import round-trip verified against `./data/store.db` (all 15 table row counts matched).
 - [x] Updated all documentation (`README.md`, `.env.example`, `DATABASE.md`, `API_DOCUMENTATION.md`, `DEPLOYMENT.md`, `ENV_KEY_SETUP.md`, and `docs/*.md`) to match the current codebase.

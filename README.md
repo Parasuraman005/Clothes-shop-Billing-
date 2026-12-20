@@ -28,7 +28,7 @@ ThreadLine Retail POS is a full-stack point-of-sale (POS) and retail operations 
 ## Technology Stack
 
 - **Frontend (`frontend/`):** React 19, TypeScript, Tailwind CSS v4 (`@tailwindcss/vite`), Lucide Icons (`lucide-react`), Vite 8
-- **Backend (`backend/`):** Node.js 20+, Express 4 (executed via `tsx`), plus Cloudflare Workers runtime (`backend/worker.ts` + `backend/src/`), HMAC-SHA256 stateless Bearer tokens, `crypto.scrypt` (Express) / Web Crypto `PBKDF2-SHA256` (Workers), short-lived temporary API keys (`X-API-Key`), rate limiting, caching, and origin-validated CORS
+- **Backend (`backend/`):** Node.js `>=22.12.0`, Express 4 (executed via `tsx` + `cross-env`, supporting `--port`, `--host`, `--standalone`, and `--production` CLI flags, and attaching Vite 8 HMR WebSockets via `ws: { server: httpServer }`), plus Cloudflare Workers runtime (`backend/worker.ts` + `backend/src/`), HMAC-SHA256 stateless Bearer tokens, `crypto.scrypt` (Express) / Web Crypto `PBKDF2-SHA256` (Workers), short-lived temporary API keys (`X-API-Key`), rate limiting, caching, and origin-validated CORS
 - **Database (`database/`):** SQLite 3 (`better-sqlite3`, WAL mode) for local/self-hosted + versioned Cloudflare D1 SQL migrations, rollback scripts, seeds, and read-only SQLite-to-D1 exporter
 - **Shared Contracts (`shared/`):** Pure TypeScript domain types (`types.ts`), RBAC permission defaults (`permissions.ts`), store defaults (`settingsDefaults.ts`), ESC/POS & label builders (`escpos.ts`), and local-timezone date helpers (`dateUtils.ts`)
 
@@ -54,21 +54,23 @@ ThreadLine Retail POS is a full-stack point-of-sale (POS) and retail operations 
 ```text
 /
 ├── .env.example                 # Root environment variable template
-├── .gitignore                   # Root & module ignores (preserves data/store.db)
+├── .gitignore                   # Single root ignore file (preserves data/store.db)
 ├── DATABASE.md                  # SQLite schema, migrations, CLI, VS Code viewer & backup guide
 ├── API_DOCUMENTATION.md         # Complete /api/* REST reference
 ├── DEPLOYMENT.md                # Netlify, Vercel & Cloudflare deployment guides
 ├── ENV_KEY_SETUP.md             # Keys, secrets & environment setup guide
-├── package.json                 # Unified root workspace runner (dev/build/start/lint)
-├── tsconfig.json                # Root TypeScript verification config
-├── vite.config.ts               # Root Vite build config (frontend/ -> dist/)
-├── cloudflare/                  # Wrangler config & WAF/rate-limit rule templates
+├── package.json                 # Root npm workspaces manifest (frontend, backend, database)
+├── package-lock.json            # npm lockfile (Windows 11 / CI reproducible installs)
+├── bun.lock                     # Bun lockfile (used by Cloudflare Workers Builds / Bun environments)
+├── tsconfig.json                # Root TypeScript config (excludes Worker files checked via cf:typecheck)
+├── vite.config.ts               # Root Vite 8 build config (frontend/ -> dist/)
+├── cloudflare/                  # Worker Wrangler config (`wrangler.toml`) & WAF/rate-limit templates
 ├── data/store.db                # Live SQLite database (WAL mode, 15 tables — preserved)
 ├── docs/                        # Product, technical, UX, flow, schema, roadmap & Cloudflare docs
 ├── shared/                      # Shared TypeScript contracts, permissions, defaults & ESC/POS
-├── database/                    # Independent Database layer (config, schema, migrations, rollbacks, seeds, scripts, cli.ts)
-├── backend/                     # Express server + Cloudflare Worker API (`worker.ts`, `src/`)
-├── frontend/                    # Independent Frontend SPA (`public/_headers`, `public/_redirects`, `src/`)
+├── database/                    # Database workspace (config, schema, migrations, rollbacks, seeds, scripts, cli.ts)
+├── backend/                     # Express 4 server + Cloudflare Worker API (`worker.ts`, `src/`)
+├── frontend/                    # React 19 SPA (`wrangler.jsonc`, `public/_headers`, `src/`)
 └── tests/                       # Automated Worker API test suite (D1/KV SQLite mocks)
 ```
 
@@ -77,7 +79,7 @@ ThreadLine Retail POS is a full-stack point-of-sale (POS) and retail operations 
 ## Quick Start in VS Code
 
 ### 1. Prerequisites
-- **Node.js** v20+ (v22+ recommended) and **npm**
+- **Node.js `>=22.12.0`** (Node.js 22 LTS recommended — includes prebuilt `better-sqlite3@13.2.0` binaries for Windows x64/ARM64, macOS, and Linux) and **npm `>=10.0.0`**
 - **VS Code** (recommended extensions: *ESLint*, *Tailwind CSS IntelliSense*, *SQLite Viewer*)
 
 ### 2. Install & Configure
@@ -107,7 +109,7 @@ npm run dev
 - **Health Check URL:** `http://localhost:3000/api/health`
 
 #### Option B — Independent Frontend & Backend Servers
-Run each layer separately from its own folder (`backend/package.json` & `frontend/package.json`):
+Because npm `workspaces` hoist all dependencies cleanly from root, both commands work seamlessly on Windows PowerShell, CMD, macOS, and Linux (using `cross-env` for `STANDALONE_BACKEND=true`):
 
 ```bash
 # Terminal 1: Standalone Express + SQLite Backend (http://localhost:3000)
@@ -117,20 +119,26 @@ cd backend && npm install && npm run dev
 cd frontend && npm install && npm run dev
 ```
 
-*(You can also run database health/migration checks directly via `cd database && npm run status` or `npm run migrate`.)*
+*(You can also launch them from the repo root using `npm run dev:backend` and `npm run dev:frontend`, or run database checks via `npm run db:health`, `npm run db:status`, and `npm run db:migrate`.)*
 
 ### 4. Available NPM Scripts (`package.json`)
 
 | Command | Action |
 | :--- | :--- |
-| `npm run dev` | Starts `tsx backend/server.ts` (Express API + Vite dev middleware on `PORT`, default `3000`). |
+| `npm run dev` | Starts `tsx backend/server.ts` (Express `/api/*` + Vite 8 middleware on `PORT`, default `3000`, sharing the HTTP server for HMR WebSockets when `DISABLE_HMR` is not `true`). |
+| `npm run dev:backend` | Starts the standalone Express + SQLite API (`cross-env STANDALONE_BACKEND=true tsx server.ts`) on `http://localhost:3000`. |
+| `npm run dev:frontend` | Starts the standalone Vite dev server on `http://localhost:5173` (proxies `/api` → `:3000`). |
 | `npm run build` | Builds the production React SPA bundle into `dist/`. |
-| `npm run start` | Starts `tsx backend/server.ts`; run `npm run start -- --production` (works on Windows CMD/PowerShell, macOS, and Linux) or set `NODE_ENV=production` to serve static `dist/` + `/api/*`. |
+| `npm run build:frontend` | Builds the standalone frontend workspace into `frontend/dist/`. |
+| `npm run start` | Starts `cross-env NODE_ENV=production tsx backend/server.ts` to serve static `dist/` + `/api/*`. |
 | `npm run preview` | Previews the built `dist/` bundle via Vite (frontend static only, no `/api`). |
-| `npm run lint` | Runs `tsc --noEmit` static TypeScript typechecking across `frontend`, `backend`, `database`, and `shared`. |
+| `npm run lint` | Runs `tsc --noEmit` across `frontend`, `backend`, `database`, `shared`, and `vite.config.ts`. |
+| `npm run db:health` | Runs `database/cli.ts health` against `./data/store.db`. |
+| `npm run db:status` | Prints SQLite journal mode, foreign-key status, and row counts for all 15 tables. |
+| `npm run db:migrate` | Runs idempotent SQLite schema migrations. |
 | `npm run cf:typecheck` | Typechecks the isolated Cloudflare Worker backend (`backend/tsconfig.worker.json`, Web Standards only). |
 | `npm run cf:export-d1` | Exports `./data/store.db` read-only into `database/exports/d1-data-import.sql` for D1 import. |
 | `npm run test:worker` | Runs the automated Cloudflare Worker API test suite against real SQLite D1 migrations and KV mocks. |
-| `npm run clean` | Removes `dist/` and `server.js`. |
+| `npm run clean` | Cross-platform cleanup removing `dist/` and `server.js` via Node `fs.rmSync`. |
 
 > See [`ENV_KEY_SETUP.md`](./ENV_KEY_SETUP.md), [`DATABASE.md`](./DATABASE.md), [`API_DOCUMENTATION.md`](./API_DOCUMENTATION.md), and [`DEPLOYMENT.md`](./DEPLOYMENT.md) for complete setup, database operations, API specs, and cloud deployment steps.

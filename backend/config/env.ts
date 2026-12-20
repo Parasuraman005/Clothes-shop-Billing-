@@ -11,7 +11,8 @@ export const PROJECT_ROOT = path.resolve(BACKEND_DIR, '..');
 
 const RUNTIME_SECRET = crypto.randomBytes(32).toString('hex');
 
-const cliArgs = new Set(process.argv.slice(2));
+const rawArgs = process.argv.slice(2);
+const cliArgs = new Set(rawArgs);
 if (cliArgs.has('--standalone')) {
   process.env.STANDALONE_BACKEND = 'true';
 }
@@ -19,7 +20,25 @@ if (cliArgs.has('--production')) {
   process.env.NODE_ENV = 'production';
 }
 
-export const SERVER_PORT = Number(process.env.PORT) || 3000;
+function getCliFlagValue(flag: string): string | undefined {
+  for (let i = 0; i < rawArgs.length; i += 1) {
+    const arg = rawArgs[i];
+    if (arg === flag && i + 1 < rawArgs.length) {
+      return rawArgs[i + 1];
+    }
+    if (arg.startsWith(`${flag}=`)) {
+      return arg.slice(flag.length + 1);
+    }
+  }
+  return undefined;
+}
+
+const cliPort = Number(getCliFlagValue('--port'));
+export const SERVER_PORT =
+  Number.isInteger(cliPort) && cliPort > 0 && cliPort <= 65535
+    ? cliPort
+    : Number(process.env.PORT) || 3000;
+export const SERVER_HOST = (getCliFlagValue('--host') || process.env.HOST || '0.0.0.0').trim() || '0.0.0.0';
 export const IS_PRODUCTION = process.env.NODE_ENV === 'production';
 export const IS_STANDALONE_BACKEND = process.env.STANDALONE_BACKEND === 'true';
 

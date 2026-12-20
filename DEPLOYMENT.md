@@ -8,7 +8,7 @@ This guide explains how **ThreadLine Retail POS** builds and deploys, including 
 
 Inspecting `frontend/package.json`, `backend/package.json`, `database/package.json`, `backend/server.ts`, and `database/config/connection.ts`:
 - **Frontend (`frontend/`):** Independent React 19 + Tailwind CSS v4 + Vite 8 SPA (`npm run build` at root outputs to `dist/`, or `cd frontend && npm run build` outputs to `frontend/dist/`).
-- **Backend (`backend/`):** Independent Node.js + Express 4 REST API server (`cd backend && npm run start`, or root `npm run start`), supporting `STANDALONE_BACKEND=true` (pure API mode) as well as unified static serving.
+- **Backend (`backend/`):** Independent Node.js (`>=22.12.0`) + Express 4 REST API server (`cd backend && npm run start`, or root `npm run dev:backend`), using `cross-env` for `STANDALONE_BACKEND=true` / `NODE_ENV=production` (plus `--standalone` / `--production` / `--port` / `--host` CLI flags).
 - **Database (`database/`):** Embedded SQLite 3 (`better-sqlite3`, a native C++ addon) writing to `./data/store.db` in WAL mode.
 
 ### Why You Cannot Run `better-sqlite3` Directly on Pure Serverless Functions
@@ -21,10 +21,10 @@ Netlify Functions, Vercel Serverless Functions, and Cloudflare Workers run in **
    Run `npm run build && npm run start -- --production` (or set `NODE_ENV=production` in your host dashboard) on a persistent Node.js host with disk storage (e.g., **Cloud Run + Persistent Volume**, **Render Web Service with Persistent Disk**, **Railway with Volume**, **Fly.io with Volume**, or a **Linux VPS / Windows Store PC**). Serve both `dist/` and `/api/*` from port `3000`.
 2. **Option 2 — Split Independent Hosting (Netlify / Vercel / Cloudflare Pages Frontend + Standalone Express Backend):**
    - Deploy **`frontend/`** (`cd frontend && npm run build` -> `frontend/dist`, or root `npm run build` -> `dist`) to **Netlify**, **Vercel**, or **Cloudflare Pages** with `VITE_API_BASE_URL=https://api.yourshop.com`.
-   - Host **`backend/`** (`cd backend && npm run start` with `STANDALONE_BACKEND=true`) alongside **`database/`** and **`shared/`** on a persistent-disk Node host (or on your **Store PC via Cloudflare Tunnel**).
+   - Host **`backend/`** (`cd backend && npm run start`, which sets `STANDALONE_BACKEND=true NODE_ENV=production` via `cross-env`) alongside **`database/`** and **`shared/`** on a persistent-disk Node host (or on your **Store PC via Cloudflare Tunnel**).
    - Configure `APP_URL` and `ALLOWED_ORIGINS` on the backend to match your Netlify / Vercel / Cloudflare frontend URL.
-3. **Option 3 — Native Cloudflare Serverless Stack (Pages + Workers + D1 + KV):**
-   - Deploy `dist/` to **Cloudflare Pages** (security headers & SPA routing pre-configured in `frontend/public/_headers` and `frontend/public/_redirects`).
+3. **Option 3 — Native Cloudflare Serverless Stack (Pages / Workers Static Assets + Workers API + D1 + KV):**
+   - Deploy `dist/` (or `frontend/dist/` via `frontend/wrangler.jsonc`) to **Cloudflare Pages** or **Cloudflare Workers Static Assets** (`frontend/public/_headers` sets security headers; SPA fallback uses native `"not_found_handling": "single-page-application"` — do **not** add `/* /index.html 200` to `_redirects` on Cloudflare Workers Static Assets).
    - Deploy `backend/worker.ts` to **Cloudflare Workers** backed by **D1**, **KV** (`CACHE_KV`, `RATE_LIMIT_KV`), and WAF/rate-limit rules (`cloudflare/wrangler.toml`, `cloudflare/deployment/waf-rate-limit-rules.json`).
    - Note: Direct USB/CUPS/TCP-9100 printer sockets return HTTP `501` on Workers; use browser thermal printing or a local store print bridge. See [`docs/CLOUDFLARE_ARCHITECTURE.md`](./docs/CLOUDFLARE_ARCHITECTURE.md) and [`docs/CLOUDFLARE_DEPLOYMENT.md`](./docs/CLOUDFLARE_DEPLOYMENT.md).
 
@@ -34,7 +34,7 @@ Netlify Functions, Vercel Serverless Functions, and Cloudflare Workers run in **
 
 - **Root Build:** `npm install` -> `npm run build` -> output `dist`
 - **Frontend-Only Build:** `cd frontend && npm install && npm run build` -> output `frontend/dist`
-- **Node.js Version:** `20` or `22` (`>= 20`)
+- **Node.js Version:** `22` LTS (`>=22.12.0`, required by `better-sqlite3@13.2.0` and `vite@8`)
 
 Verify all TypeScript layers and production builds locally in VS Code before deploying:
 ```bash
@@ -52,12 +52,14 @@ You should see `dist/index.html` and `dist/assets/` created cleanly with zero Ty
 2. Add a `netlify.toml` (optional if configuring in UI) or set these values in **Netlify -> Site configuration -> Build & deploy**:
    - **Build command:** `npm run build`
    - **Publish directory:** `dist`
-3. Configure SPA routing (so refreshing any route serves `index.html`):
-   Create `frontend/public/_redirects` containing:
-   ```text
-   /*    /index.html   200
+3. Configure SPA routing **for Netlify only** (so refreshing any route serves `index.html`):
+   *(Not committed by default because `/* /index.html 200` triggers error `100324` on Cloudflare Workers Static Assets.)* Create a `netlify.toml` at the repo root (recommended) with:
+   ```toml
+   [[redirects]]
+     from = "/*"
+     to = "/index.html"
+     status = 200
    ```
-   *(Vite copies `frontend/public/*` into `dist/` during `npm run build`.)*
 4. Set **Environment variables** in **Netlify -> Site configuration -> Environment variables**:
    - `VITE_API_BASE_URL` = `https://your-backend-domain.com` *(no trailing slash)*
    - `SITE_URL` = `https://your-site.netlify.app` *(optional; synced by `vite.config.ts` into `robots.txt`/`sitemap.xml`)*

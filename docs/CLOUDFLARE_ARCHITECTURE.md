@@ -8,7 +8,7 @@ This document explains how **ThreadLine Retail POS** runs on the **Cloudflare ec
 
 | Cloudflare Service | Role in ThreadLine POS | Why It Is Used |
 | :--- | :--- | :--- |
-| **Cloudflare Pages** | Hosts the compiled Vite + React SPA (`dist/`). | Global CDN, automatic HTTPS, zero server upkeep, `_headers` security policy, and `_redirects` SPA fallback. |
+| **Cloudflare Pages / Workers Static Assets** | Hosts the compiled Vite + React SPA (`dist/` or `frontend/dist/` via `frontend/wrangler.jsonc`). | Global CDN, automatic HTTPS, zero server upkeep, `_headers` security policy, and native `"not_found_handling": "single-page-application"` SPA fallback (no `_redirects` rule needed). |
 | **Cloudflare Workers** | Runs the REST API (`backend/worker.ts` + `backend/src/`). | Zero cold-start edge execution using pure Web Standards (`Request`, `Response`, `crypto.subtle`). |
 | **Cloudflare D1** | Primary relational SQLite database (`DB` binding). | Managed SQLite with foreign keys, B-tree indexes, atomic `batch()` writes, and point-in-time recovery. |
 | **Cloudflare KV (`CACHE_KV`)** | Read-through cache for settings, categories, dashboard summary, and date-range reports. | Cuts D1 read volume and lowers latency on high-frequency POS loads; invalidated automatically on mutations. |

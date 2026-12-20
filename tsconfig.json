@@ -25,5 +25,5 @@
     "noEmit": true
   },
   "include": ["frontend", "backend", "database", "shared", "vite.config.ts"],
-  "exclude": ["dist"]
+  "exclude": ["dist", "backend/worker.ts", "backend/src"]
 }

@@ -9,8 +9,19 @@
     "isolatedModules": true,
     "moduleDetection": "force",
     "allowImportingTsExtensions": true,
-    "noEmit": true
+    "noEmit": true,
+    "typeRoots": ["./node_modules/@types", "../node_modules/@types"],
+    "paths": {
+      "better-sqlite3": [
+        "./node_modules/@types/better-sqlite3",
+        "../node_modules/@types/better-sqlite3"
+      ],
+      "dotenv": [
+        "./node_modules/dotenv",
+        "../node_modules/dotenv"
+      ]
+    }
   },
   "include": ["./**/*.ts", "../database/**/*.ts", "../shared/**/*.ts"],
-  "exclude": ["dist", "node_modules", "worker.ts", "src"]
+  "exclude": ["dist", "node_modules", "worker.ts", "src", "../database/scripts", "../database/cli.ts"]
 }
