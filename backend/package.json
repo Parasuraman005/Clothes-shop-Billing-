@@ -5,9 +5,14 @@
   "type": "module",
   "scripts": {
     "dev": "cross-env STANDALONE_BACKEND=true tsx server.ts",
+    "dev:worker": "wrangler dev",
     "start": "cross-env STANDALONE_BACKEND=true NODE_ENV=production tsx server.ts",
     "lint": "tsc --noEmit",
-    "build": "tsc --noEmit"
+    "typecheck:worker": "tsc -p tsconfig.worker.json --noEmit",
+    "build": "tsc --noEmit && tsc -p tsconfig.worker.json --noEmit",
+    "deploy": "wrangler deploy",
+    "db:migrate:local": "wrangler d1 migrations apply threadline-pos-db --local",
+    "db:migrate:remote": "wrangler d1 migrations apply threadline-pos-db --remote"
   },
   "dependencies": {
     "better-sqlite3": "^13.2.0",
@@ -20,6 +25,7 @@
     "@types/node": "^26.6.12",
     "cross-env": "^10.1.0",
     "tsx": "^4.23.16",
-    "typescript": "^7.1.2"
+    "typescript": "^7.1.2",
+    "wrangler": "^4.177.0"
   }
 }

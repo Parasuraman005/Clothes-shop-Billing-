@@ -118,6 +118,21 @@ npx wrangler secret put ADMIN_PASSCODE --config cloudflare/wrangler.toml --env p
 
 ## 6. Deploy the Cloudflare Worker Backend
 
+### Option A — Cloudflare GitHub Integration (`Root directory: backend`)
+`backend/wrangler.jsonc` and `wrangler@^4.177.0` (`backend/package.json`) let Cloudflare Workers Builds deploy the API Worker directly from the `backend/` folder with no `--config` flag:
+- **Root directory:** `backend`
+- **Build command:** `bun run build` *(runs `tsc --noEmit && tsc -p tsconfig.worker.json --noEmit`)*
+- **Deploy command:** `bun run deploy` *(runs local `wrangler deploy` using `backend/wrangler.jsonc`)*
+
+Before the first live deploy:
+1. Create your D1 database (`bunx wrangler d1 create threadline-pos-db` from `backend/`) and replace `database_id` in `backend/wrangler.jsonc`.
+2. Apply migrations (`bun run db:migrate:remote` from `backend/`).
+3. Upload secrets (`bunx wrangler secret put SESSION_SECRET` and optional `ADMIN_PASSCODE` from `backend/`).
+4. Set `APP_URL` and `ALLOWED_ORIGINS` in `backend/wrangler.jsonc` to your live frontend origin.
+5. *(Optional)* Create `CACHE_KV` and `RATE_LIMIT_KV` namespaces and uncomment the `kv_namespaces` block in `backend/wrangler.jsonc` (both gracefully bypass when unbound).
+
+### Option B — Multi-Environment CLI Deploy (`cloudflare/wrangler.toml`)
+
 ```bash
 # Local end-to-end test with Wrangler dev
 npx wrangler dev --config cloudflare/wrangler.toml
@@ -131,7 +146,7 @@ npx wrangler deploy --config cloudflare/wrangler.toml --env production
 
 Verify health:
 ```bash
-curl https://threadline-pos-api-production.<your-subdomain>.workers.dev/api/health
+curl https://threadline-pos-api.<your-subdomain>.workers.dev/api/health
 ```
 
 ---

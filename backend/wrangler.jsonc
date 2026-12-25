@@ -1,0 +1,38 @@
+{
+  "name": "threadline-pos-api",
+  "main": "worker.ts",
+  "compatibility_date": "2026-12-16",
+  "observability": {
+    "enabled": true
+  },
+  "vars": {
+    "ENVIRONMENT": "production",
+    "APP_URL": "https://your-frontend-domain.com",
+    "ALLOWED_ORIGINS": "https://your-frontend-domain.com",
+    "TEMP_API_KEY_TTL_MINUTES": "15",
+    "API_TIMEOUT_MS": "25000"
+  },
+  "triggers": {
+    "crons": ["0 3 * * *"]
+  },
+  // Replace database_id with the real UUID returned by:
+  //   bunx wrangler d1 create threadline-pos-db
+  // Set secrets (never commit them here) via:
+  //   bunx wrangler secret put SESSION_SECRET
+  //   bunx wrangler secret put ADMIN_PASSCODE
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "threadline-pos-db",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "../database/migrations"
+    }
+  ]
+  // Optional: enable KV caching & distributed rate limiting once created:
+  //   bunx wrangler kv namespace create CACHE_KV
+  //   bunx wrangler kv namespace create RATE_LIMIT_KV
+  // "kv_namespaces": [
+  //   { "binding": "CACHE_KV", "id": "<YOUR_CACHE_KV_ID>" },
+  //   { "binding": "RATE_LIMIT_KV", "id": "<YOUR_RATE_LIMIT_KV_ID>" }
+  // ]
+}
