@@ -22,13 +22,19 @@ ThreadLine Retail POS is a full-stack point-of-sale (POS) and retail operations 
 | **Application Flow & UX** | [`docs/app-flow.md`](./docs/app-flow.md) / [`docs/ui-ux-design-guidelines.md`](./docs/ui-ux-design-guidelines.md) | Navigation flows, theme system, compact desktop grid, and thermal print styling. |
 | **Backend Schema & ERD** | [`docs/backend-schema.md`](./docs/backend-schema.md) | Detailed Express API architecture, ERD diagram, and transaction flows. |
 | **Implementation Plan** | [`docs/implementation-plan.md`](./docs/implementation-plan.md) | Layered repository structure, delivered engineering phases, and verification checklist. |
+| **Project Startup Guide** | [`PROJECT_STARTUP_GUIDE.md`](./PROJECT_STARTUP_GUIDE.md) | Windows 11 + VS Code PowerShell quick start for unified, split, and production modes. |
+| **Node.js Upgrade Guide** | [`NODE_UPGRADE_GUIDE.md`](./NODE_UPGRADE_GUIDE.md) | Official Node.js 26 Active LTS target, `engines.node >=22.12.0` rationale, upgrade & rollback steps. |
+| **NVM for Windows Setup** | [`NVM_WINDOWS_SETUP.md`](./NVM_WINDOWS_SETUP.md) | Installing `nvm-windows` v2.x, configuring `NVM_HOME`/`NVM_SYMLINK`/`PATH`, and `.nvmrc` behavior. |
+| **Dependency Compatibility** | [`DEPENDENCY_COMPATIBILITY_REPORT.md`](./DEPENDENCY_COMPATIBILITY_REPORT.md) | Full monorepo dependency audit matrix, intentional major holds, and verification results. |
+| **SQLite & Windows EPERM Fix** | [`SQLITE_WINDOWS_FIX.md`](./SQLITE_WINDOWS_FIX.md) | `better-sqlite3@13.2.0` prebuilt binaries, safe `EPERM` cleanup, DB backup, and fallback build tools. |
+| **Environment Setup** | [`ENVIRONMENT_SETUP.md`](./ENVIRONMENT_SETUP.md) | Safe `.env` creation, variable loading order, reference table, and secret protection rules. |
 
 ---
 
 ## Technology Stack
 
 - **Frontend (`frontend/`):** React 19, TypeScript, Tailwind CSS v4 (`@tailwindcss/vite`), Lucide Icons (`lucide-react`), Vite 8
-- **Backend (`backend/`):** Node.js 26 (latest LTS), Express 4 (executed via `tsx` + `cross-env`, supporting `--port`, `--host`, `--standalone`, and `--production` CLI flags, and attaching Vite 8 HMR WebSockets via `ws: { server: httpServer }`), plus Cloudflare Workers runtime (`backend/worker.ts` + `backend/src/`), HMAC-SHA256 stateless Bearer tokens, `crypto.scrypt` (Express) / Web Crypto `PBKDF2-SHA256` (Workers), short-lived temporary API keys (`X-API-Key`), rate limiting, caching, and origin-validated CORS
+- **Backend (`backend/`):** Node.js (`engines.node >=22.12.0`; recommended **Node.js 26 Active LTS *Lithium*** pinned in `.nvmrc`/`.node-version`), Express 4 (executed via `tsx` + `cross-env`, supporting `--port`, `--host`, `--standalone`, and `--production` CLI flags, attaching Vite 8 HMR WebSockets via `ws: { server: httpServer }`, and serving a WebSocket-free `/@vite/client` stub when `DISABLE_HMR=true`), plus Cloudflare Workers runtime (`backend/worker.ts` + `backend/src/`), HMAC-SHA256 stateless Bearer tokens, `crypto.scrypt` (Express) / Web Crypto `PBKDF2-SHA256` (Workers), short-lived temporary API keys (`X-API-Key`), rate limiting, caching, and origin-validated CORS
 - **Database (`database/`):** SQLite 3 (`better-sqlite3`, WAL mode) for local/self-hosted + versioned Cloudflare D1 SQL migrations, rollback scripts, seeds, and read-only SQLite-to-D1 exporter
 - **Shared Contracts (`shared/`):** Pure TypeScript domain types (`types.ts`), RBAC permission defaults (`permissions.ts`), store defaults (`settingsDefaults.ts`), ESC/POS & label builders (`escpos.ts`), and local-timezone date helpers (`dateUtils.ts`)
 
@@ -55,22 +61,31 @@ ThreadLine Retail POS is a full-stack point-of-sale (POS) and retail operations 
 /
 ├── .env.example                 # Root environment variable template
 ├── .gitignore                   # Single root ignore file (preserves data/store.db)
+├── .node-version                # Recommended Node.js version (26 Active LTS)
+├── .nvmrc                       # NVM version pin (26 Active LTS; run `nvm use 26` on Windows)
+├── netlify.toml                 # Netlify build, SEO headers (/robots.txt, /sitemap.xml) & SPA routing
 ├── DATABASE.md                  # SQLite schema, migrations, CLI, VS Code viewer & backup guide
 ├── API_DOCUMENTATION.md         # Complete /api/* REST reference
 ├── DEPLOYMENT.md                # Netlify, Vercel & Cloudflare deployment guides
 ├── ENV_KEY_SETUP.md             # Keys, secrets & environment setup guide
+├── PROJECT_STARTUP_GUIDE.md     # Windows 11 + VS Code PowerShell startup guide
+├── NODE_UPGRADE_GUIDE.md        # Node.js LTS upgrade & rollback guide
+├── NVM_WINDOWS_SETUP.md         # NVM for Windows v2.x & PATH setup guide
+├── DEPENDENCY_COMPATIBILITY_REPORT.md # Full dependency audit & compatibility matrix
+├── SQLITE_WINDOWS_FIX.md        # better-sqlite3, EPERM cleanup & DB backup guide
+├── ENVIRONMENT_SETUP.md         # Concise .env setup & variable reference
 ├── package.json                 # Root npm workspaces manifest (frontend, backend, database)
 ├── package-lock.json            # npm lockfile (Windows 11 / CI reproducible installs)
 ├── bun.lock                     # Bun lockfile (used by Cloudflare Workers Builds / Bun environments)
 ├── tsconfig.json                # Root TypeScript config (excludes Worker files checked via cf:typecheck)
-├── vite.config.ts               # Root Vite 8 build config (frontend/ -> dist/)
+├── vite.config.ts               # Root Vite 8 build config (frontend/ -> dist/, SEO URL sync)
 ├── cloudflare/                  # Worker Wrangler config (`wrangler.toml`) & WAF/rate-limit templates
-├── data/store.db                # Live SQLite database (WAL mode, 15 tables — preserved)
+├── data/store.db                # Live SQLite database (WAL mode, 15 app tables — preserved)
 ├── docs/                        # Product, technical, UX, flow, schema, roadmap & Cloudflare docs
 ├── shared/                      # Shared TypeScript contracts, permissions, defaults & ESC/POS
 ├── database/                    # Database workspace (config, schema, migrations, rollbacks, seeds, scripts, cli.ts)
 ├── backend/                     # Express 4 server + Cloudflare Worker API (`worker.ts`, `src/`)
-├── frontend/                    # React 19 SPA (`wrangler.jsonc`, `public/_headers`, `src/`)
+├── frontend/                    # React 19 SPA (`wrangler.jsonc`, `public/{_headers,robots.txt,sitemap.xml}`, `src/`)
 └── tests/                       # Automated Worker API test suite (D1/KV SQLite mocks)
 ```
 
@@ -79,7 +94,7 @@ ThreadLine Retail POS is a full-stack point-of-sale (POS) and retail operations 
 ## Quick Start in VS Code
 
 ### 1. Prerequisites
-- **Node.js `26`** (latest 26.x LTS, pinned via `.node-version` and `.nvmrc` — `better-sqlite3@13.2.0` ships N-API prebuilt binaries) and **npm `>=10.0.0`**
+- **Node.js `>=22.12.0`** in `package.json` `engines` — recommended runtime is **Node.js `26` Active LTS (*Lithium*)** (pinned via `.node-version` and `.nvmrc`; `better-sqlite3@13.2.0` ships prebuilt binaries for Node 22/24/26) and **npm `>=10.0.0`**
 - **VS Code** (recommended extensions: *ESLint*, *Tailwind CSS IntelliSense*, *SQLite Viewer*)
 
 ### 2. Install & Configure
@@ -133,12 +148,14 @@ cd frontend && npm install && npm run dev
 | `npm run start` | Starts `cross-env NODE_ENV=production tsx backend/server.ts` to serve static `dist/` + `/api/*`. |
 | `npm run preview` | Previews the built `dist/` bundle via Vite (frontend static only, no `/api`). |
 | `npm run lint` | Runs `tsc --noEmit` across `frontend`, `backend`, `database`, `shared`, and `vite.config.ts`. |
+| `npm run typecheck` | Runs `tsc --noEmit` across all 5 configs (root, `frontend`, `backend`, `database`, and Worker). |
+| `npm run test` | Runs the automated test suite (`npm run test:worker` -> `tests/worker.test.ts`). |
 | `npm run db:health` | Runs `database/cli.ts health` against `./data/store.db`. |
-| `npm run db:status` | Prints SQLite journal mode, foreign-key status, and row counts for all 15 tables. |
+| `npm run db:status` | Prints SQLite journal mode, foreign-key status, and row counts for all 15 app tables. |
 | `npm run db:migrate` | Runs idempotent SQLite schema migrations. |
 | `npm run cf:typecheck` | Typechecks the isolated Cloudflare Worker backend (`backend/tsconfig.worker.json`, Web Standards only). |
 | `npm run cf:export-d1` | Exports `./data/store.db` read-only into `database/exports/d1-data-import.sql` for D1 import. |
 | `npm run test:worker` | Runs the automated Cloudflare Worker API test suite against real SQLite D1 migrations and KV mocks. |
-| `npm run clean` | Cross-platform cleanup removing `dist/` and `server.js` via Node `fs.rmSync`. |
+| `npm run clean` | Cross-platform cleanup removing `dist/` and `server.js` via Node `fs.rmSync` (never touches `data/` or `.env`). |
 
-> See [`ENV_KEY_SETUP.md`](./ENV_KEY_SETUP.md), [`DATABASE.md`](./DATABASE.md), [`API_DOCUMENTATION.md`](./API_DOCUMENTATION.md), and [`DEPLOYMENT.md`](./DEPLOYMENT.md) for complete setup, database operations, API specs, and cloud deployment steps.
+> See [`PROJECT_STARTUP_GUIDE.md`](./PROJECT_STARTUP_GUIDE.md), [`ENV_KEY_SETUP.md`](./ENV_KEY_SETUP.md), [`DATABASE.md`](./DATABASE.md), [`API_DOCUMENTATION.md`](./API_DOCUMENTATION.md), and [`DEPLOYMENT.md`](./DEPLOYMENT.md) for complete setup, database operations, API specs, SEO/Netlify hosting, and cloud deployment steps.

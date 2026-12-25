@@ -22,32 +22,32 @@ ThreadLine Retail POS is a three-layer full-stack TypeScript single-page web app
 
 | Layer | Package | Version | Purpose in Application |
 | :--- | :--- | :--- | :--- |
-| **Frontend UI** | `react`, `react-dom` | `^19.0.1` | Component-driven SPA rendering (`frontend/src/main.tsx`) |
-| **Styling** | `tailwindcss`, `@tailwindcss/vite` | `^4.3.3` | Utility-first styling, CSS theme variables, and `@media print` receipt/barcode stylesheets |
+| **Frontend UI** | `react`, `react-dom` | `^19.3.1` | Component-driven SPA rendering (`frontend/src/main.tsx`) |
+| **Styling** | `tailwindcss`, `@tailwindcss/vite` | `^4.3.5` | Utility-first styling, CSS theme variables, and `@media print` receipt/barcode stylesheets |
 | **Iconography** | `lucide-react` | `^0.546.0` | UI icons across navigation, POS, tables, reports, and modals |
-| **Bundler** | `vite`, `@vitejs/plugin-react` | `^8.3.0` / `^6.1.1` | ES module bundling (`root: frontend/`, `outDir: dist/`), dev middleware, asset & SEO build hooks |
-| **Backend Server** | `express` | `^4.21.2` | Modular REST API (`/api/*`), security headers, CORS, rate limiting, and static/Vite serving |
+| **Bundler** | `vite`, `@vitejs/plugin-react` | `^8.4.6` / `^6.4.0` | ES module bundling (`root: frontend/`, `outDir: dist/`), dev middleware, asset & SEO build hooks |
+| **Backend Server** | `express` | `^4.22.3` | Modular REST API (`/api/*`), security headers, CORS, rate limiting, and static/Vite serving |
 | **Database Engine** | `better-sqlite3` | `^13.2.0` | Synchronous, ACID-compliant embedded SQLite driver |
-| **Environment** | `dotenv` | `^17.2.3` | Loads root `/.env` into `process.env` at server startup |
+| **Environment** | `dotenv` | `^18.0.10` | Loads root `/.env` into `process.env` at server startup |
 
 ### 2.2 Development Dependencies
 
 | Package | Version | Purpose |
 | :--- | :--- | :--- |
-| `typescript` | `^7.0.2` | Static type checking (`npm run lint` -> `tsc --noEmit`) |
-| `tsx` | `^4.21.0` | Direct TypeScript execution for `backend/server.ts` (`npm run dev`, `npm run start`); manages compatible `esbuild` (`~0.28.0`) automatically for both `tsx` and Vite 8 |
+| `typescript` | `^7.1.2` | Static type checking (`npm run lint`, `npm run typecheck`) |
+| `tsx` | `^4.23.16` | Direct TypeScript execution for `backend/server.ts` (`npm run dev`, `npm run start`); manages compatible `esbuild` (`~0.28.0`) automatically for both `tsx` and Vite 8 |
 | `cross-env` | `^10.1.0` | Cross-platform env-var assignment (`STANDALONE_BACKEND=true`, `NODE_ENV=production`) on Windows PowerShell/CMD, macOS, and Linux |
 | `@types/node`, `@types/express`, `@types/react`, `@types/react-dom`, `@types/better-sqlite3` | Current | TypeScript definitions across all layers |
 
-> **Runtime requirement (`package.json` `engines`, `.node-version`, `.nvmrc`):** Node.js `>=26` (latest 26.x LTS — `better-sqlite3@13.2.0` uses N-API prebuilt binaries) and npm `>=10.0.0`. npm `workspaces` (`["frontend", "backend", "database"]`) hoist dependencies cleanly from root.
+> **Runtime requirement (`package.json` `engines`, `.node-version`, `.nvmrc`):** `engines.node` is `>=22.12.0` (matching the real floor of `better-sqlite3@13.2.0` and `vite@8.4.6`), while `.node-version` and `.nvmrc` pin **`26.15.1`** (latest Active LTS *Lithium* patch, Dec 17, 2026) with `npm >=10.0.0`. npm `workspaces` (`["frontend", "backend", "database"]`) hoist dependencies cleanly from root.
 
 ---
 
 ## 3. Configuration Files & NPM Scripts
 
 - **`tsconfig.json`:** Covers `frontend`, `backend`, `database`, `shared`, and `vite.config.ts` (`ES2022`, `moduleResolution: "bundler"`, `jsx: "react-jsx"`, `noEmit: true`), excluding `dist`, `backend/worker.ts`, and `backend/src` (typechecked separately via `npm run cf:typecheck`).
-- **`vite.config.ts`:** Resolves paths via `fileURLToPath(import.meta.url)` (Vite 8 native `configLoader` compatible), sets `root: frontend/`, `envDir: <root>`, `build.outDir: dist/`, copies `frontend/src/assets` into `dist/src/assets`, replaces `SITE_URL` in `dist/robots.txt` & `dist/sitemap.xml`, and honors `DISABLE_HMR`.
-- **`backend/server.ts`:** Creates `http.createServer(app)` before mounting Vite 8 in middleware mode and passes `ws: { server: httpServer }` (or `hmr: false, ws: false` when `DISABLE_HMR=true`), preventing Vite from opening a separate unreachable port `24678`.
+- **`vite.config.ts`:** Resolves paths via `fileURLToPath(import.meta.url)` (Vite 8 native `configLoader` compatible), sets `root: frontend/`, `envDir: <root>`, `build.outDir: dist/`, copies `frontend/src/assets` into `dist/src/assets`, reads `SITE_URL` from `.env`/shell env (or Netlify production `URL`) to sync `dist/robots.txt` & `dist/sitemap.xml`, and honors `DISABLE_HMR`.
+- **`backend/server.ts`:** Creates `http.createServer(app)` before mounting Vite 8 in middleware mode and passes `ws: { server: httpServer }` (or `hmr: false, ws: false` plus a WebSocket-free `/@vite/client` stub when `DISABLE_HMR=true`), preventing Vite from opening a separate unreachable port `24678`.
 - **NPM Scripts (`package.json`):**
   - `npm run dev` — Starts `tsx backend/server.ts` (Express `/api/*` + Vite 8 middleware on `PORT`, default `3000`).
   - `npm run dev:backend` — Runs `backend` workspace standalone (`cross-env STANDALONE_BACKEND=true tsx server.ts`).
@@ -55,7 +55,9 @@ ThreadLine Retail POS is a three-layer full-stack TypeScript single-page web app
   - `npm run start` — Starts `cross-env NODE_ENV=production tsx backend/server.ts`, serving static `dist/` + `/api/*`.
   - `npm run build` / `npm run build:frontend` — Builds production SPA into `dist/` (root) or `frontend/dist/` (workspace).
   - `npm run preview` — Serves `dist/` statically via Vite (frontend only).
-  - `npm run lint` — Runs `tsc --noEmit` across the Node/React/SQLite stack.
+  - `npm run lint` — Runs root `tsc --noEmit` across the Node/React/SQLite stack.
+  - `npm run typecheck` — Runs `tsc --noEmit` across all 5 configs (root, `frontend`, `backend`, `database`, and Worker).
+  - `npm run test` — Runs the automated test suite (`npm run test:worker`).
   - `npm run db:health` / `npm run db:status` / `npm run db:migrate` — Runs database CLI checks against `./data/store.db`.
   - `npm run cf:typecheck` — Strictly typechecks `backend/worker.ts`, `backend/src/**/*.ts`, and `shared/**/*.ts` via `backend/tsconfig.worker.json` (Web Standards only, zero Node types).
   - `npm run cf:export-d1` — Exports `./data/store.db` read-only into `database/exports/d1-data-import.sql` for D1 import.

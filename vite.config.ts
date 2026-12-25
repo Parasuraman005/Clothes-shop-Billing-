@@ -2,7 +2,7 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
-import {defineConfig} from 'vite';
+import {defineConfig, loadEnv} from 'vite';
 import {fileURLToPath} from 'url';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -10,12 +10,12 @@ const __dirname = path.dirname(__filename);
 
 const DEFAULT_SEO_ORIGIN = 'https://ais-pre-xxgwokf7gk3qtbh2vemzrh-13777060248.asia-east1.run.app';
 
-function resolveProductionSeoOrigin(): string | null {
+function resolveProductionSeoOrigin(envSiteUrl?: string): string | null {
   const netlifyProdUrl =
     process.env.NETLIFY === 'true' && process.env.CONTEXT === 'production'
       ? process.env.URL
       : '';
-  const candidate = (process.env.SITE_URL || netlifyProdUrl || '').trim();
+  const candidate = (process.env.SITE_URL || envSiteUrl || netlifyProdUrl || '').trim();
   if (!candidate || candidate === 'MY_APP_URL') {
     return null;
   }
@@ -27,7 +27,8 @@ function resolveProductionSeoOrigin(): string | null {
   }
 }
 
-export default defineConfig(() => {
+export default defineConfig(({mode}) => {
+  const env = loadEnv(mode, __dirname, '');
   return {
     root: path.resolve(__dirname, 'frontend'),
     envDir: __dirname,
@@ -63,7 +64,7 @@ export default defineConfig(() => {
           if (error) {
             return;
           }
-          const targetOrigin = resolveProductionSeoOrigin();
+          const targetOrigin = resolveProductionSeoOrigin(env.SITE_URL);
           if (!targetOrigin || targetOrigin === DEFAULT_SEO_ORIGIN) {
             return;
           }

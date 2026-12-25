@@ -57,17 +57,21 @@ When `database/index.ts` is imported at server startup:
 - **Database Row Models:** [`database/models/index.ts`](./database/models/index.ts) defines explicit TypeScript interfaces for all 15 SQLite tables.
 - **Running migrations:** Migrations run **automatically** every time the backend boots (`backend/server.ts`), or manually via [`database/package.json`](./database/package.json) & [`database/cli.ts`](./database/cli.ts):
   ```bash
-  # Check SQLite connection & table row counts (read-only)
-  npx tsx database/cli.ts status
+  # Recommended root workspace scripts (non-destructive)
+  npm run db:health
+  npm run db:status
 
-  # Or from inside database/:
-  cd database && npm run health
-  cd database && npm run migrate
+  # Run read-only SQLite integrity verification
+  node --input-type=module -e "import Database from 'better-sqlite3'; const db = new Database('./data/store.db', { readonly: true }); console.log(db.pragma('integrity_check')); db.close();"
+
+  # Run idempotent migrations manually (back up data/store.db first)
+  npm run db:migrate
   ```
+- **Windows `better-sqlite3` & `EPERM` Troubleshooting:** See [`SQLITE_WINDOWS_FIX.md`](./SQLITE_WINDOWS_FIX.md).
 - **Adding a new migration:**
   1. Add new tables or columns to `database/schema/schema.ts` for fresh installs (and update `database/models/index.ts`).
   2. Add an idempotent `getCols(db, 'table_name')` check and `ALTER TABLE` / `CREATE INDEX IF NOT EXISTS` block inside `runMigrations(db)` in `database/migrations/migrations.ts`.
-  3. Run `cd database && npm run migrate` or restart the backend (`npm run dev`).
+  3. Run `npm run db:migrate` or restart the backend (`npm run dev`).
 
 ---
 
@@ -129,10 +133,20 @@ Because the database uses **WAL mode**, never just copy `store.db` alone while t
 sqlite3 data/store.db ".backup 'data/store-backup.db'"
 ```
 
-Or using `better-sqlite3`'s native `.backup()` API in Node.js:
+Or using `better-sqlite3`'s native `.backup()` API in Node.js (cross-platform, safe while running):
 
 ```bash
 node -e "const Database = require('better-sqlite3'); const db = new Database('./data/store.db'); db.backup('./data/store-backup-' + Date.now() + '.db').then(() => { console.log('Backup complete'); db.close(); });"
+```
+
+Or on Windows PowerShell when the server is stopped (copying all WAL sidecar files together):
+
+```powershell
+$stamp = Get-Date -Format "yyyyMMdd-HHmmss"
+New-Item -ItemType Directory -Force -Path ".\data\backups" | Out-Null
+Copy-Item ".\data\store.db" ".\data\backups\store-$stamp.db"
+if (Test-Path ".\data\store.db-wal") { Copy-Item ".\data\store.db-wal" ".\data\backups\store-$stamp.db-wal" }
+if (Test-Path ".\data\store.db-shm") { Copy-Item ".\data\store.db-shm" ".\data\backups\store-$stamp.db-shm" }
 ```
 
 ---

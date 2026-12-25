@@ -49,25 +49,20 @@ You should see `dist/index.html` and `dist/assets/` created cleanly with zero Ty
 
 ### Step-by-Step (Netlify Dashboard or CLI)
 1. Push your repository to GitHub/GitLab/Bitbucket (verify `.env` and `data/` are excluded via `.gitignore`).
-2. Add a `netlify.toml` (optional if configuring in UI) or set these values in **Netlify -> Site configuration -> Build & deploy**:
+2. Build settings and SPA routing are pre-configured in the committed root [`netlify.toml`](./netlify.toml):
    - **Build command:** `npm run build`
    - **Publish directory:** `dist`
-3. Configure SPA routing **for Netlify only** (so refreshing any route serves `index.html`):
-   *(Not committed by default because `/* /index.html 200` triggers error `100324` on Cloudflare Workers Static Assets.)* Create a `netlify.toml` at the repo root (recommended) with:
-   ```toml
-   [[redirects]]
-     from = "/*"
-     to = "/index.html"
-     status = 200
-   ```
-4. Set **Environment variables** in **Netlify -> Site configuration -> Environment variables**:
+   - **Headers:** Serves `/sitemap.xml` as `application/xml; charset=utf-8` and `/robots.txt` as `text/plain; charset=utf-8` with `Cache-Control: public, max-age=3600`.
+   - **SPA Fallback:** Non-forced `/* -> /index.html` (`status = 200`), so real static files like `/robots.txt` and `/sitemap.xml` are served directly before falling back to `index.html`.
+   *(We intentionally do **not** commit `frontend/public/_redirects`, because `/* /index.html 200` triggers error `100324` on Cloudflare Workers Static Assets.)*
+3. Set **Environment variables** in **Netlify -> Site configuration -> Environment variables**:
    - `VITE_API_BASE_URL` = `https://your-backend-domain.com` *(no trailing slash)*
-   - `SITE_URL` = `https://your-site.netlify.app` *(optional; synced by `vite.config.ts` into `robots.txt`/`sitemap.xml`)*
-5. On your **Backend host**, add your Netlify URL to `ALLOWED_ORIGINS`:
+   - `SITE_URL` = `https://your-custom-domain.com` *(optional — on Netlify production builds, `vite.config.ts` automatically falls back to Netlify's built-in `URL` env var when syncing `dist/robots.txt` and `dist/sitemap.xml`)*
+4. On your **Backend host**, add your Netlify URL to `ALLOWED_ORIGINS`:
    ```dotenv
    ALLOWED_ORIGINS=https://your-site.netlify.app
    ```
-6. **Deploy via Netlify CLI (optional):**
+5. **Deploy via Netlify CLI (optional):**
    ```bash
    npm install -g netlify-cli
    netlify login

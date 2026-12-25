@@ -7,14 +7,15 @@
 
 ## 1. Prerequisites & Local Environment Setup
 
-- **Node.js:** `>=26` (latest 26.x LTS, pinned in `.node-version` and `.nvmrc`) with `npm >=10.0.0` (or `bun`).
+- **Node.js:** `>=22.12.0` in `package.json` `engines` (pinned to Active LTS **`26`** *Lithium* in `.node-version` and `.nvmrc`) with `npm >=10.0.0` (or `bun`).
 - **Environment:** Copy `/.env.example` to `/.env` (`cp .env.example .env`) and configure optional overrides (`PORT`, `DB_PATH`, `SESSION_SECRET`, `ALLOWED_ORIGINS`, `VITE_API_BASE_URL`).
 - **Run & Verify:**
   ```bash
-  npm install
-  npm run dev      # Full-stack Express + Vite server on http://localhost:3000
-  npm run lint     # Static TypeScript typecheck (tsc --noEmit)
-  npm run build    # Production React bundle into dist/
+  npm ci             # Clean install from package-lock.json (or npm install)
+  npm run dev        # Full-stack Express + Vite server on http://localhost:3000
+  npm run typecheck  # Typecheck all 5 tsconfigs (root, frontend, backend, database, worker)
+  npm run test       # Run automated Worker API test suite (tests/worker.test.ts)
+  npm run build      # Production React bundle into dist/
   ```
 
 ---
@@ -24,22 +25,31 @@
 ```text
 /
 ├── .env.example                 # Root environment variable template
+├── .node-version                # Recommended Node.js version (26 Active LTS)
+├── .nvmrc                       # NVM version pin (26 Active LTS)
+├── netlify.toml                 # Netlify build, SEO headers & non-forced SPA fallback
 ├── README.md                    # Main project overview & VS Code quickstart
 ├── DATABASE.md                  # SQLite schema, migrations, VS Code viewer & backup guide
 ├── API_DOCUMENTATION.md         # Complete /api/* REST reference
 ├── DEPLOYMENT.md                # Netlify, Vercel & Cloudflare deployment guides
 ├── ENV_KEY_SETUP.md             # Keys, secrets & environment setup guide
+├── PROJECT_STARTUP_GUIDE.md     # Windows 11 + VS Code PowerShell startup guide
+├── NODE_UPGRADE_GUIDE.md        # Node.js LTS upgrade & rollback guide
+├── NVM_WINDOWS_SETUP.md         # NVM for Windows v2.x & PATH setup guide
+├── DEPENDENCY_COMPATIBILITY_REPORT.md # Full dependency audit & compatibility matrix
+├── SQLITE_WINDOWS_FIX.md        # better-sqlite3, EPERM cleanup & DB backup guide
+├── ENVIRONMENT_SETUP.md         # Concise .env setup & variable reference
 ├── metadata.json                # Application metadata & capabilities
-├── package.json                 # Scripts (dev, start, build, preview, lint, cf:*, test:worker, clean)
+├── package.json                 # Scripts (dev, start, build, preview, lint, typecheck, test, db:*, cf:*, clean)
 ├── tsconfig.json                # TypeScript config across workspace folders
-├── vite.config.ts               # Vite bundler targeting frontend/ -> dist/
+├── vite.config.ts               # Vite bundler targeting frontend/ -> dist/ (SEO URL sync)
 ├── cloudflare/                  # Wrangler config (dev/staging/prod) & WAF/rate-limit templates
 ├── data/store.db                # Live SQLite database (WAL mode — preserved)
 ├── docs/                        # Product, technical, UX, flow, schema, roadmap & Cloudflare docs
 ├── shared/                      # Shared pure TypeScript types, permissions, defaults & ESC/POS
 ├── database/                    # SQLite layer + D1 migrations, rollbacks, seeds & exporter
 ├── backend/                     # Express 4 server + Cloudflare Worker API (worker.ts, src/)
-├── frontend/                    # React 19 SPA (wrangler.jsonc, public/_headers, src/)
+├── frontend/                    # React 19 SPA (wrangler.jsonc, public/{_headers,robots.txt,sitemap.xml}, src/)
 └── tests/                       # Automated Worker API test suite (D1/KV SQLite mocks)
 ```
 
@@ -78,9 +88,9 @@
 ## 4. Verification Checklist
 
 - [x] `npm install` completes cleanly with zero `ERESOLVE`/peer conflicts and a single hoisted `esbuild@0.28.2`.
-- [x] `npm run lint` (`tsc --noEmit`) and all 4 project `tsconfig` checks (`frontend`, `backend`, `database`, `backend/tsconfig.worker.json`) pass cleanly.
-- [x] `npm run test:worker` passes all 5 end-to-end Worker test suites against real SQLite D1 migrations and KV mocks.
-- [x] `npm run build` (`vite build`) produces `dist/` cleanly with `_headers` and assets copied (no `_redirects` loop rule).
+- [x] `npm run typecheck` (`tsc --noEmit` across root, `frontend`, `backend`, `database`, and `backend/tsconfig.worker.json`) and `npm run lint` pass cleanly.
+- [x] `npm run test` (`npm run test:worker`) passes all 5 end-to-end Worker test suites against real SQLite D1 migrations and KV mocks.
+- [x] `npm run build` (`vite build`) produces `dist/` cleanly with `_headers`, `robots.txt`, `sitemap.xml`, and assets copied (no `_redirects` loop rule; Netlify routing configured via `netlify.toml`).
 - [x] Express + SQLite smoke test verified health, CORS (`:5173`), admin setup/login, sales rep, product CRUD, billing stock deduction, sales history, return stock restoration, and dashboard/reports/settings.
 - [x] Read-only SQLite-to-D1 export/import round-trip verified against `./data/store.db` (all 15 table row counts matched).
-- [x] Updated all documentation (`README.md`, `.env.example`, `DATABASE.md`, `API_DOCUMENTATION.md`, `DEPLOYMENT.md`, `ENV_KEY_SETUP.md`, and `docs/*.md`) to match the current codebase.
+- [x] Updated all documentation (`README.md`, `.env.example`, `DATABASE.md`, `API_DOCUMENTATION.md`, `DEPLOYMENT.md`, `ENV_KEY_SETUP.md`, `PROJECT_STARTUP_GUIDE.md`, `NODE_UPGRADE_GUIDE.md`, `NVM_WINDOWS_SETUP.md`, `DEPENDENCY_COMPATIBILITY_REPORT.md`, `SQLITE_WINDOWS_FIX.md`, `ENVIRONMENT_SETUP.md`, and `docs/*.md`) to match the current codebase.

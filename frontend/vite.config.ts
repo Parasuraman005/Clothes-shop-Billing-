@@ -11,12 +11,12 @@ const ROOT_DIR = path.resolve(__dirname, '..');
 
 const DEFAULT_SEO_ORIGIN = 'https://ais-pre-xxgwokf7gk3qtbh2vemzrh-13777060248.asia-east1.run.app';
 
-function resolveProductionSeoOrigin(): string | null {
+function resolveProductionSeoOrigin(envSiteUrl?: string): string | null {
   const netlifyProdUrl =
     process.env.NETLIFY === 'true' && process.env.CONTEXT === 'production'
       ? process.env.URL
       : '';
-  const candidate = (process.env.SITE_URL || netlifyProdUrl || '').trim();
+  const candidate = (process.env.SITE_URL || envSiteUrl || netlifyProdUrl || '').trim();
   if (!candidate || candidate === 'MY_APP_URL') {
     return null;
   }
@@ -63,7 +63,7 @@ export default defineConfig(({ mode }) => {
         apply: 'build',
         closeBundle(error?: Error): void {
           if (error) return;
-          const targetOrigin = resolveProductionSeoOrigin();
+          const targetOrigin = resolveProductionSeoOrigin(env.SITE_URL);
           if (!targetOrigin || targetOrigin === DEFAULT_SEO_ORIGIN) return;
           for (const filename of ['robots.txt', 'sitemap.xml']) {
             const filePath = path.join(outDir, filename);

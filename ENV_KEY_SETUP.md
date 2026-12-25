@@ -25,6 +25,8 @@ Run this from the project root directory to create your active `.env` file:
 cp .env.example .env
 ```
 
+*(On Windows PowerShell — never overwrites an existing `.env`: `if (-not (Test-Path ".\.env")) { Copy-Item ".\.env.example" ".\.env" }`. See also [`ENVIRONMENT_SETUP.md`](./ENVIRONMENT_SETUP.md).)*
+
 - **Local / Self-Hosted (VPS, Docker, local machine):** Edit **`/.env`** directly, then restart the server (`npm run dev` or `npm run start`).
 - **AI Studio / Cloud Hosting:** Platform-injected variables (`GEMINI_API_KEY`, `APP_URL`, `DISABLE_HMR`) are managed in the hosting **Secrets / Environment Variables** panel; use **`/.env`** for any extra overrides like `TEMP_API_KEY_TTL_MINUTES` or `ALLOWED_ORIGINS`.
 
@@ -40,6 +42,7 @@ cp .env.example .env
 | :--- | :--- | :--- | :--- |
 | `VITE_API_BASE_URL` | *(blank)* | **Leave blank** when serving from the same origin or Vite dev proxy. Set this if you host the frontend and backend on **different domains** (e.g., `https://api.yourshop.com` — no trailing `/`). | `frontend/src/services/httpClient.ts` |
 | `VITE_API_PROXY_TARGET` | `http://localhost:3000` | Backend target URL used by `frontend/vite.config.ts` when running the standalone frontend dev server (`cd frontend && npm run dev` on port `5173`). | `frontend/vite.config.ts` |
+| `SITE_URL` | *(blank)* | Public production origin (no trailing slash) synced into `dist/robots.txt` and `dist/sitemap.xml` at build time. Read from shell env or `.env`; on Netlify production builds, falls back automatically to Netlify's built-in `URL` env var. | `vite.config.ts`, `frontend/vite.config.ts` |
 
 > **Important:** After changing `VITE_API_BASE_URL`, rebuild the frontend (`npm run build`) or restart `npm run dev` so Vite injects the new value.
 

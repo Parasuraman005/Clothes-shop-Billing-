@@ -2,10 +2,9 @@ User-agent: *
 Allow: /
 Disallow: /api/
 Disallow: /admin
+Disallow: /login
 Disallow: /dashboard
 Disallow: /billing
-Disallow: /checkout
-Disallow: /payment
 Disallow: /inventory
 Disallow: /invoices
 Disallow: /sales
